@@ -1,0 +1,217 @@
+name: Release APKs
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag name (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+      prerelease:
+        description: 'Mark release as pre-release'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  go-test:
+    name: Go Vet & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: sharebridge/go.mod
+          cache-dependency-path: sharebridge/go.sum
+
+      - name: Install native test dependencies (libssh)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libssh-4
+
+      - name: Run go vet and go test
+        working-directory: sharebridge
+        run: |
+          go vet ./...
+          go test -v -count=1 -timeout 60s ./...
+
+  android-release:
+    name: Build & Publish Release APKs (v7a, v8a, universal)
+    runs-on: ubuntu-latest
+    needs: go-test
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        env:
+          INPUT_TAG_NAME: ${{ github.event.inputs.tag_name }}
+          INPUT_PRERELEASE: ${{ github.event.inputs.prerelease }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG_NAME="${INPUT_TAG_NAME}"
+            IS_PRERELEASE="${INPUT_PRERELEASE}"
+          else
+            TAG_NAME="${GITHUB_REF_NAME}"
+            if [[ "$TAG_NAME" == *-* ]]; then
+              IS_PRERELEASE="true"
+            else
+              IS_PRERELEASE="false"
+            fi
+          fi
+
+          VERSION_NAME="${TAG_NAME#v}"
+          BASE_VER="${VERSION_NAME%%-*}"
+          if [[ "$BASE_VER" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            VERSION_CODE=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))
+            if [ "$VERSION_CODE" -lt 1 ]; then
+              VERSION_CODE=1
+            fi
+          else
+            VERSION_CODE="${GITHUB_RUN_NUMBER}"
+          fi
+
+          echo "TAG_NAME=${TAG_NAME}" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "IS_PRERELEASE=${IS_PRERELEASE}" >> "$GITHUB_ENV"
+          echo "Preparing release ${TAG_NAME} (versionName=${VERSION_NAME}, versionCode=${VERSION_CODE}, prerelease=${IS_PRERELEASE})"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: sharebridge/go.mod
+          cache-dependency-path: sharebridge/go.sum
+
+      - name: Configure Android SDK & NDK
+        run: |
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          SDKMANAGER=$(command -v sdkmanager || find "${SDK_DIR}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n1)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found under ${SDK_DIR}" >&2
+            exit 1
+          fi
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          (yes || true) | "$SDKMANAGER" --licenses >/dev/null || true
+
+          NDK_DIR="${ANDROID_NDK_HOME:-}"
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR=$(find "${SDK_DIR}/ndk" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V | tail -n1 || true)
+          fi
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            NDK_PKG=$("$SDKMANAGER" --list | grep -oE 'ndk;[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n1)
+            (yes || true) | "$SDKMANAGER" "$NDK_PKG" >/dev/null
+            NDK_DIR="${SDK_DIR}/${NDK_PKG//;/\/}"
+          fi
+          echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+
+          if [ ! -d "${SDK_DIR}/platforms/android-34" ] || [ ! -d "${SDK_DIR}/build-tools/34.0.0" ]; then
+            (yes || true) | "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          fi
+          echo "Using ANDROID_HOME=${SDK_DIR}"
+          echo "Using ANDROID_NDK_HOME=${NDK_DIR}"
+
+      - name: Install gomobile & gobind
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Cache Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure release signing (optional secrets)
+        env:
+          SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_KEY_BASE64" ] && [ -n "$KEY_STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
+            KEYSTORE_PATH="${GITHUB_WORKSPACE}/android/release-keystore.jks"
+            echo "$SIGNING_KEY_BASE64" | base64 -d > "$KEYSTORE_PATH"
+            {
+              echo "storeFile=${KEYSTORE_PATH}"
+              echo "storePassword=${KEY_STORE_PASSWORD}"
+              echo "keyAlias=${KEY_ALIAS}"
+              echo "keyPassword=${KEY_PASSWORD:-$KEY_STORE_PASSWORD}"
+            } > android/keystore.properties
+            echo "Configured release signing keystore."
+          else
+            echo "Signing secrets not set; falling back to debug keystore for release APKs."
+          fi
+
+      - name: Build sharebridge.aar (armeabi-v7a + arm64-v8a)
+        run: |
+          ./scripts/build_aar.sh android/arm64,android/arm
+          unzip -l android/app/libs/sharebridge.aar | grep libgojni.so
+
+      - name: Assemble Release APKs & Run Unit Tests
+        working-directory: android
+        run: |
+          ./gradlew testDebugUnitTest assembleRelease \
+            -Pgoshare.abis=armeabi-v7a,arm64-v8a \
+            -Pgoshare.universalApk=true \
+            -Pgoshare.versionName="${VERSION_NAME}" \
+            -Pgoshare.versionCode="${VERSION_CODE}"
+
+      - name: Package release assets & checksums
+        run: |
+          mkdir -p dist
+          APK_DIR="android/app/build/outputs/apk/release"
+          ls -lh "$APK_DIR"
+
+          cp -f "${APK_DIR}/app-armeabi-v7a-release.apk" "dist/GoShare-v${VERSION_NAME}-armeabi-v7a.apk"
+          cp -f "${APK_DIR}/app-arm64-v8a-release.apk"   "dist/GoShare-v${VERSION_NAME}-arm64-v8a.apk"
+          cp -f "${APK_DIR}/app-universal-release.apk"   "dist/GoShare-v${VERSION_NAME}-universal.apk"
+
+          (
+            cd dist
+            sha256sum ./*.apk > SHA256SUMS.txt
+          )
+          ls -lh dist
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload Release APKs workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GoShare-${{ env.TAG_NAME }}-apks
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" dist/*.apk dist/SHA256SUMS.txt --clobber
+          else
+            ARGS=(--title "GoShare ${TAG_NAME}" --generate-notes)
+            if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
+              ARGS+=(--target "${GITHUB_SHA}")
+            fi
+            if [ "${IS_PRERELEASE}" = "true" ]; then
+              ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG_NAME" dist/*.apk dist/SHA256SUMS.txt "${ARGS[@]}"
+          fi
+
+      - name: Clean up temporary signing files
+        if: always()
+        run: rm -f android/release-keystore.jks android/keystore.properties

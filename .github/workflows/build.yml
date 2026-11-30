@@ -87,8 +87,6 @@ jobs:
 
       - name: Cache Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-home-cache-cleanup: true
 
       - name: Build sharebridge.aar
         run: ./build_aar.sh

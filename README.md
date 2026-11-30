@@ -140,30 +140,32 @@ Connect to remote **FTP/FTPS, SFTP, SMB2/3, or WebDAV** servers from one unified
 
 ```text
 GoShare/
-├── sharebridge/                 # Go core module (goshare/sharebridge) compiled to AAR via gomobile
-│   ├── ftp_server.go            # FTP / FTPS server controller
-│   ├── sftp_server.go           # SFTP / SSH server & persistent host keys
-│   ├── smb_wrapper.go           # Gomobile bindings for SMB server & discovery
-│   ├── smbbridge/               # SMB server runtime + mDNS, WS-Discovery, LLMNR, NetBIOS
-│   ├── webdav_server.go         # WebDAV server & subtitle endpoints
-│   ├── webdav_ui.go             # Embedded Web Explorer UI, chunked upload & ZIP handlers
-│   ├── embedded_subs.go         # MKV/WebM & MP4 embedded subtitle extraction + go-astisub VTT conversion
-│   ├── webui/                   # Static HTML/CSS/JS embedded into Go binary via //go:embed
-│   ├── unified_client.go        # Multi-protocol Go client + client_{ftp,sftp,smb,webdav}.go
-│   ├── media_proxy.go           # Loopback HTTP Range media streaming proxy
-│   └── third_party/go-smb2/     # Vendored/extended SMB2/3 server library
-├── android/                     # Jetpack Compose Android app (minSdk 24, targetSdk 34)
+├── sharebridge/                   # Go core module (goshare/sharebridge) compiled to AAR via gomobile
+│   ├── ftp_server.go              # FTP / FTPS server controller
+│   ├── sftp_server.go             # SFTP / SSH server & persistent host keys
+│   ├── smb_wrapper.go             # Gomobile bindings for SMB server & discovery
+│   ├── smbbridge/                 # SMB server runtime + mDNS, WS-Discovery, LLMNR, NetBIOS
+│   ├── webdav_server.go           # WebDAV server & subtitle endpoints
+│   ├── webdav_ui.go               # Embedded Web Explorer UI, chunked upload & ZIP handlers
+│   ├── embedded_subs.go           # MKV/WebM & MP4 embedded subtitle extraction + go-astisub VTT conversion
+│   ├── webui/                     # Static HTML/CSS/JS embedded into Go binary via //go:embed
+│   ├── unified_client.go          # Multi-protocol Go client + client_{ftp,sftp,smb,webdav}.go
+│   ├── media_proxy.go             # Loopback HTTP Range media streaming proxy
+│   └── third_party/go-smb2/       # Vendored/extended SMB2/3 server library
+├── android/                       # Jetpack Compose Android app (minSdk 24, targetSdk 34)
 │   └── app/src/main/java/com/goshare/app/
-│       ├── bridge/              # Kotlin wrappers over sharebridge.Sharebridge AAR APIs
-│       ├── service/             # ForegroundServices (FTP/SFTP/SMB/WebDAV) & Quick Settings Tile
-│       ├── discovery/           # P2P mDNS + UDP 52424 peer discovery manager
-│       ├── ui/                  # Compose screens, preview dialogs, QR/hotspot/share components
-│       ├── viewmodels/          # Server/Client/Share ViewModels & Media/Transfer controllers
-│       └── utils/               # QR generator/scanner, Hotspot, LogBuffer, ShareIntent helpers
-├── scripts/build_aar.sh         # Multi-ABI gomobile bind script
-├── build_aar.sh                 # Fast arm64 gomobile bind script (invoked automatically by Gradle if needed)
-├── tools/benchmark.py           # Cross-protocol upload/download throughput & SHA-256 integrity benchmark
-└── .github/workflows/build.yml  # GitHub Actions Go tests + AAR + Debug APK CI pipeline
+│       ├── bridge/                # Kotlin wrappers over sharebridge.Sharebridge AAR APIs
+│       ├── service/               # ForegroundServices (FTP/SFTP/SMB/WebDAV) & Quick Settings Tile
+│       ├── discovery/             # P2P mDNS + UDP 52424 peer discovery manager
+│       ├── ui/                    # Compose screens, preview dialogs, QR/hotspot/share components
+│       ├── viewmodels/            # Server/Client/Share ViewModels & Media/Transfer controllers
+│       └── utils/                 # QR generator/scanner, Hotspot, LogBuffer, ShareIntent helpers
+├── scripts/build_aar.sh           # Multi-ABI gomobile bind script (all ABIs or custom target)
+├── build_aar.sh                   # Fast arm64 gomobile bind script (invoked automatically by Gradle if needed)
+├── tools/benchmark.py             # Cross-protocol upload/download throughput & SHA-256 integrity benchmark
+└── .github/workflows/
+    ├── build.yml                  # CI workflow: Go vet/test + AAR + Debug APK
+    └── release.yml                # Release workflow: builds armeabi-v7a, arm64-v8a & universal APKs on v* tags
 ```
 
 ---
@@ -203,10 +205,13 @@ Compiled `.aar`/`.jar` files in `android/app/libs/` are gitignored to keep the r
 # Fast arm64 build for development:
 ./build_aar.sh
 
+# Compile ARM ABIs (arm64-v8a + armeabi-v7a) for release APKs:
+./scripts/build_aar.sh android/arm64,android/arm
+
 # Or compile all Android ABIs (arm64-v8a, armeabi-v7a, x86_64, x86):
 ./scripts/build_aar.sh
 ```
-> **Note**: Gradle's `preBuild` (`ensureSharebridgeAar`) automatically runs `./build_aar.sh` if `android/app/libs/sharebridge.aar` is missing. Also note [`android/app/build.gradle.kts`](android/app/build.gradle.kts) currently configures `splits.abi.include("arm64-v8a")` — expand that list if packaging multi-ABI APKs from `./scripts/build_aar.sh`.
+> **Note**: Gradle's `preBuild` (`ensureSharebridgeAar`) automatically runs `./build_aar.sh` (`arm64-v8a`) if `android/app/libs/sharebridge.aar` is missing.
 
 ### 3. Build Debug APK & Run Android Unit Tests
 ```bash
@@ -215,12 +220,21 @@ cd android
 ```
 Generated APK: `android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk` (also archived under `Releases/GoShare_debug_builds/<timestamp>/`).
 
-### 4. Build Production Release APK
+### 4. Build Production Release APKs (`v7a`, `v8a`, `universal`)
 ```bash
+# 1. Build ARM multi-ABI Go bridge
+./scripts/build_aar.sh android/arm64,android/arm
+
+# 2. Build armeabi-v7a, arm64-v8a, and universal release APKs
 cd android
-./gradlew assembleRelease
+./gradlew assembleRelease -Pgoshare.abis=armeabi-v7a,arm64-v8a -Pgoshare.universalApk=true
 ```
-Generated APK: `android/app/build/outputs/apk/release/app-arm64-v8a-release.apk`, archived to `Releases/GoShare/GoShare.apk` (override destination via `-Pgoshare.archiveDir=/your/path` or `GOSHARE_ARCHIVE_DIR`).
+Generated APKs are archived to `Releases/GoShare/` (override destination via `-Pgoshare.archiveDir=/your/path` or `GOSHARE_ARCHIVE_DIR`):
+- `GoShare-v1.0.0-armeabi-v7a-release.apk` (32-bit ARM)
+- `GoShare-v1.0.0-arm64-v8a-release.apk` (64-bit ARM)
+- `GoShare-v1.0.0-universal-release.apk` / `GoShare.apk` (Universal ARM)
+
+> **GitHub Releases**: Pushing a tag like `v1.0.0` (or triggering the **Release APKs** workflow manually) automatically builds and attaches the `armeabi-v7a`, `arm64-v8a`, and `universal` release APKs plus `SHA256SUMS.txt`. Optionally configure repository secrets `SIGNING_KEY_BASE64`, `KEY_STORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` to sign releases with your production keystore.
 
 ### 5. Run Multi-Protocol Benchmark (Optional)
 Test throughput (MB/s) and SHA-256 file integrity across FTP, SFTP, WebDAV, and SMB against a running GoShare device:

@@ -2,6 +2,11 @@
 set -euo pipefail
 
 # Script to compile Go sharebridge package into an Android .aar archive using gomobile.
+# Usage:
+#   ./scripts/build_aar.sh                        # All Android ABIs (arm64-v8a, armeabi-v7a, x86_64, x86)
+#   ./scripts/build_aar.sh android/arm64,android/arm  # ARM-only ABIs (arm64-v8a, armeabi-v7a)
+
+GOMOBILE_TARGET="${1:-android}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -d "$SCRIPT_DIR/sharebridge" ]; then
@@ -67,11 +72,10 @@ fi
 
 mkdir -p "$OUTPUT_DIR"
 
-echo "Compiling sharebridge with gomobile bind..."
+echo "Compiling sharebridge with gomobile bind (target: $GOMOBILE_TARGET)..."
 cd "$SHAREBRIDGE_DIR"
 
-# Target Android architectures: arm64-v8a, armeabi-v7a, x86_64, x86
-gomobile bind -target=android -androidapi=24 -o "$OUTPUT_AAR" .
+gomobile bind -target="$GOMOBILE_TARGET" -androidapi=24 -ldflags="-s -w" -trimpath -o "$OUTPUT_AAR" .
 
 # Clean up any obsolete stub jars or legacy ftpbridge artifacts if present
 rm -f "$OUTPUT_DIR/sharebridge.jar" "$OUTPUT_DIR/ftpbridge.jar" "$OUTPUT_DIR/ftpbridge.aar" "$OUTPUT_DIR/ftpbridge-sources.jar"
@@ -79,4 +83,4 @@ rm -f "$OUTPUT_DIR/sharebridge.jar" "$OUTPUT_DIR/ftpbridge.jar" "$OUTPUT_DIR/ftp
 echo "=========================================="
 echo " SUCCESS! AAR generated at:               "
 echo " $OUTPUT_AAR"
-echo "==========================================="
+echo "=========================================="

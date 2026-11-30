@@ -9,6 +9,22 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val appVersionName = (project.findProperty("goshare.versionName") as String?)
+    ?.takeIf { it.isNotBlank() }
+    ?: "1.0.0"
+val appVersionCode = (project.findProperty("goshare.versionCode") as String?)
+    ?.toIntOrNull()
+    ?: 1
+val configuredAbis = (project.findProperty("goshare.abis") as String?)
+    ?.split(",")
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.takeIf { it.isNotEmpty() }
+    ?: listOf("arm64-v8a")
+val enableUniversalApk = (project.findProperty("goshare.universalApk") as String?)
+    ?.toBooleanStrictOrNull()
+    ?: false
+
 android {
     namespace = "com.goshare.app"
     compileSdk = 34
@@ -17,8 +33,8 @@ android {
         applicationId = "com.goshare.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -48,8 +64,8 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a")
-            isUniversalApk = false
+            include(*configuredAbis.toTypedArray())
+            isUniversalApk = enableUniversalApk
         }
     }
 
@@ -173,16 +189,29 @@ tasks.register("archiveDebugApks") {
 tasks.register("archiveReleaseApks") {
     val archiveRoot = configuredArchiveRoot
     val releaseApkDir = layout.buildDirectory.dir("outputs/apk/release")
+    val ver = appVersionName
     doLast {
         val archiveDir = File(archiveRoot, "GoShare")
         archiveDir.mkdirs()
         val dir = releaseApkDir.get().asFile
         if (dir.exists()) {
-            dir.listFiles()?.filter { it.extension == "apk" }?.forEach { apk ->
+            val apks = dir.listFiles()?.filter { it.extension == "apk" }.orEmpty()
+            apks.forEach { apk ->
                 apk.copyTo(File(archiveDir, apk.name), overwrite = true)
-                apk.copyTo(File(archiveDir, "GoShare-v1.0.0-arm64-v8a-release.apk"), overwrite = true)
-                apk.copyTo(File(archiveDir, "GoShare.apk"), overwrite = true)
-                println("Archived ${apk.name} -> ${archiveDir.absolutePath}")
+                val variant = when {
+                    apk.name.contains("armeabi-v7a") -> "armeabi-v7a"
+                    apk.name.contains("arm64-v8a") -> "arm64-v8a"
+                    apk.name.contains("universal") -> "universal"
+                    apk.name.contains("x86_64") -> "x86_64"
+                    apk.name.contains("x86") -> "x86"
+                    else -> "release"
+                }
+                val namedApk = File(archiveDir, "GoShare-v$ver-$variant-release.apk")
+                apk.copyTo(namedApk, overwrite = true)
+                if (variant == "universal" || (apks.size == 1 && variant == "arm64-v8a")) {
+                    apk.copyTo(File(archiveDir, "GoShare.apk"), overwrite = true)
+                }
+                println("Archived ${apk.name} -> ${namedApk.absolutePath}")
             }
         }
     }
