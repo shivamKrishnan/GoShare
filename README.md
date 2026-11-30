@@ -85,13 +85,13 @@ Host local storage over Wi-Fi or mobile hotspot to Windows, macOS, Linux, Smart 
 Connect to remote **FTP/FTPS, SFTP, SMB2/3, or WebDAV** servers from one unified client:
 
 - **Quick Connect, Saved Profiles & QR Scanning**: Save connection profiles and auto-connect by scanning QR codes via the camera scanner or decoding QR images from your gallery.
-- **Monospace Remote File Explorer**: Breadcrumbs, refresh, live search filter, sorting (Name, Size, Date), dotfile visibility toggle, remote rename, `mkdir`, delete with confirmation, and folder properties inspection.
+- **Monospace Remote File Explorer**: Breadcrumbs, quick folder bookmarking (`Pin` / `Pinned`), refresh, live search filter, sorting (Name, Size, Date), dotfile visibility toggle, remote rename, `mkdir`, delete with confirmation, and folder properties inspection.
 - **Multi-Selection Mode**: Long-press or toggle selection mode to Select All/None, batch download, or batch delete.
 - **Media Proxy & Previews**:
   - **Loopback HTTP Range Media Proxy** streams remote video/audio over FTP, SFTP, SMB, and WebDAV without full pre-downloading.
   - Launch videos directly in external players (`VLC`, `mpv`, or system chooser) or play audio inline with the built-in **`AudioMiniPlayerBar`** (play/pause, seekbar, buffering indicator).
   - In-app **pinch-to-zoom/pan Image Viewer** and **Text/Code Previewer** (up to 256 KB).
-- **Transfer Queue Manager**: Filter by `ALL`, `QUEUED`, `COMPLETED`, or `FAILED` with live speed/byte metrics, recursive folder upload & download, Pause/Resume, Retry Failed, Cancel All, and duplicate file conflict policies (`Ask`, `Overwrite`, `Skip`).
+- **Transfer Queue Manager**: Filter by `ALL`, `QUEUED`, `PAUSED`, `DONE`, or `FAILED` with live speed/byte metrics, recursive folder upload & download, Pause/Resume, Retry Failed, Cancel All, and duplicate file conflict policies (`Ask`, `Overwrite`, `Skip`, `Keep Both`).
 
 ### 📡 3. P2P Quick Share, Android Share Sheet & Hotspot Tools (`[ SHARE ]`)
 
@@ -110,17 +110,29 @@ Connect to remote **FTP/FTPS, SFTP, SMB2/3, or WebDAV** servers from one unified
 
 ## 📸 Screenshots & Interface Showcase
 
-| **01. Server Console (`[ SERVER ]`)** | **02. Remote Client Explorer (`[ CLIENT ]`)** |
-|:---:|:---:|
-| <img src="docs/screenshots/01_server_console.png" width="360" alt="Server Console" /><br><sub>*Multi-protocol server dashboard with telemetry, QR sharing & terminal logs*</sub> | <img src="docs/screenshots/02_client_explorer.png" width="360" alt="Client Explorer" /><br><sub>*Monospace file browser with breadcrumbs, multi-select batch actions & previews*</sub> |
+### 📱 Android App
 
-| **03. P2P Quick Share (`[ SHARE ]`)** | **04. WebDAV Browser UI & Player** |
-|:---:|:---:|
-| <img src="docs/screenshots/03_share_radar.png" width="360" alt="P2P Share Radar" /><br><sub>*mDNS + UDP peer discovery, QR pairing & hotspot assistant*</sub> | <img src="docs/screenshots/04_webdav_browser_ui.png" width="360" alt="WebDAV Web Interface" /><br><sub>*Web Explorer with transfer sidebar, folder ZIP downloads & subtitle-enabled player*</sub> |
+| **Server Console (`[ SERVER ]`)** | **Remote Explorer (`[ CLIENT ]`)** | **Transfer Manager** |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/GoShare-Server-page.png" width="250" alt="GoShare Server Console" /><br><sub>*FTP/SFTP/SMB/WebDAV dashboard with URL/cURL copy, QR sharing & configuration*</sub> | <img src="docs/screenshots/GoShare-Client-page.png" width="250" alt="GoShare Client Explorer" /><br><sub>*Breadcrumbs, folder pinning, sorting, search & multi-select batch actions*</sub> | <img src="docs/screenshots/Client-transfer-manager.jpg" width="250" alt="GoShare Client Transfer Manager" /><br><sub>*Live progress, queue filters, pause/resume & duplicate conflict policies*</sub> |
 
-| **05. Client Transfer Manager** | **06. Global Config (`[ CONFIG ]`)** |
+<div align="center">
+
+| **P2P Quick Share (`[ SHARE ]`)** | **Global Config (`[ CONFIG ]`)** |
 |:---:|:---:|
-| <img src="docs/screenshots/05_transfer_manager.png" width="360" alt="Transfer Manager" /><br><sub>*Active speeds, queue filters, pause/resume, conflict prompts & retry controls*</sub> | <img src="docs/screenshots/06_config_terminal.png" width="360" alt="Configuration" /><br><sub>*Battery exemption, storage permissions, Quick Tile protocol & client defaults*</sub> |
+| <img src="docs/screenshots/GoShare-Share-page.png" width="260" alt="GoShare P2P Quick Share" /><br><sub>*Real-time mDNS + UDP peer discovery with one-tap connect*</sub> | <img src="docs/screenshots/GoShare-Config-page.png" width="260" alt="GoShare Global Configuration" /><br><sub>*All-Files & Doze exemptions, WakeLock, Wi-Fi lock & Quick Tile selector*</sub> |
+
+</div>
+
+### 🌐 WebDAV Browser UI & Built-in Video Player
+
+| **Web Explorer (Full View)** | **Web Explorer & Transfer Sidebar** |
+|:---:|:---:|
+| <img src="docs/screenshots/Screenshot%20(258).png" width="430" alt="GoShare WebDAV Explorer Full View" /><br><sub>*Clean SPA breadcrumb explorer with type filter pills, folder uploads & ZIP actions*</sub> | <img src="docs/screenshots/Web-UI-idle.png" width="430" alt="GoShare WebDAV Transfer Sidebar" /><br><sub>*Collapsible, resizable Transfer Manager sidebar alongside the file browser*</sub> |
+
+| **Live Browser Transfers** | **Built-in Video Player & Subtitle Customizer** |
+|:---:|:---:|
+| <img src="docs/screenshots/Web-UI-transfer.png" width="430" alt="GoShare WebDAV Live Download" /><br><sub>*Streaming file download telemetry with live MB/s speed, Pause & Cancel controls*</sub> | <img src="docs/screenshots/Video-playback.png" width="430" alt="GoShare WebDAV Video Player and Subtitles" /><br><sub>*HTTP 206 range playback with embedded MKV track extraction & live subtitle styling*</sub> |
 
 ---
 
