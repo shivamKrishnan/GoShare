@@ -1,13 +1,15 @@
-<div align="center">
+<p align="center">
+  <img src="docs/logo.png" width="112" height="112" alt="GoShare App Icon" />
+</p>
 
-<img src="android/app/src/main/ic_launcher-web.png" width="112" height="112" alt="GoShare App Icon" />
+<h1 align="center">GoShare</h1>
 
-# GoShare
+<p align="center">
+  <b>Multi-Protocol Android File Server, Unified Remote Client &amp; P2P Quick Share</b><br />
+  Powered by an embedded <b>Go (<code>sharebridge</code>)</b> networking core &amp; <b>Jetpack Compose (Material 3)</b>
+</p>
 
-**Multi-Protocol Android File Server, Unified Remote Client & P2P Quick Share**  
-Powered by an embedded **Go (`sharebridge`)** networking core & **Jetpack Compose (Material 3)**
-
-<p>
+<p align="center">
   <a href="https://github.com/shivamKrishnan/GoShare/actions/workflows/build.yml">
     <img src="https://github.com/shivamKrishnan/GoShare/actions/workflows/build.yml/badge.svg" alt="Build &amp; Test" />
   </a>
@@ -20,7 +22,7 @@ Powered by an embedded **Go (`sharebridge`)** networking core & **Jetpack Compos
   </a>
 </p>
 
-<p>
+<p align="center">
   <a href="#-protocol-matrix">Protocols</a> •
   <a href="#-key-features">Features</a> •
   <a href="#-screenshots--interface-showcase">Screenshots</a> •
@@ -28,8 +30,6 @@ Powered by an embedded **Go (`sharebridge`)** networking core & **Jetpack Compos
   <a href="#-building--developing">Build &amp; Test</a> •
   <a href="#-acknowledgements--open-source-credits">Credits</a>
 </p>
-
-</div>
 
 ---
 
