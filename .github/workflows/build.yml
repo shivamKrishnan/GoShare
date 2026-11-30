@@ -50,15 +50,34 @@ jobs:
           go-version-file: sharebridge/go.mod
           cache-dependency-path: sharebridge/go.sum
 
-      - name: Set up Android SDK & NDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android NDK and build tools
+      - name: Configure Android SDK & NDK
         run: |
-          NDK_PKG=$(sdkmanager --list | grep -oE 'ndk;[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n1)
-          echo "Installing $NDK_PKG"
-          yes | sdkmanager "$NDK_PKG" "platforms;android-34" "build-tools;34.0.0" >/dev/null
-          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/${NDK_PKG//;/\/}" >> "$GITHUB_ENV"
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          SDKMANAGER=$(command -v sdkmanager || find "${SDK_DIR}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n1)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found under ${SDK_DIR}" >&2
+            exit 1
+          fi
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          (yes || true) | "$SDKMANAGER" --licenses >/dev/null || true
+
+          NDK_DIR="${ANDROID_NDK_HOME:-}"
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR=$(find "${SDK_DIR}/ndk" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V | tail -n1 || true)
+          fi
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            NDK_PKG=$("$SDKMANAGER" --list | grep -oE 'ndk;[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n1)
+            (yes || true) | "$SDKMANAGER" "$NDK_PKG" >/dev/null
+            NDK_DIR="${SDK_DIR}/${NDK_PKG//;/\/}"
+          fi
+          echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+
+          if [ ! -d "${SDK_DIR}/platforms/android-34" ] || [ ! -d "${SDK_DIR}/build-tools/34.0.0" ]; then
+            (yes || true) | "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          fi
+          echo "Using ANDROID_HOME=${SDK_DIR}"
+          echo "Using ANDROID_NDK_HOME=${NDK_DIR}"
 
       - name: Install gomobile & gobind
         run: |
