@@ -5,12 +5,12 @@
 </p>
 
 <p align="center">
-  <b>Production-Grade Android File Server, Client & P2P Sharing Powered by Go (Golang) & Jetpack Compose</b>
+  <b>Android Multi-Protocol File Server, Unified Remote Client & P2P Quick Share Powered by Go & Jetpack Compose</b>
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Android_7.0+_(API_24+)-brightgreen.svg" alt="Platform" />
-  <img src="https://img.shields.io/badge/Language-Kotlin_%7C_Go_(1.22+)-blue.svg" alt="Languages" />
+  <img src="https://img.shields.io/badge/Language-Kotlin_%7C_Go_(1.26+)-blue.svg" alt="Languages" />
   <img src="https://img.shields.io/badge/UI-Jetpack_Compose_Material_3-black.svg" alt="UI" />
   <img src="https://img.shields.io/badge/Protocols-FTP_%7C_SFTP_%7C_SMB2%2F3_%7C_WebDAV-orange.svg" alt="Protocols" />
   <img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License" />
@@ -20,82 +20,81 @@
 
 ## ⚡ Overview
 
-**GoShare** is a next-generation local network file-sharing and storage management suite for Android. By pairing the ultra-low overhead and multi-threaded throughput of a pure **Go (Golang)** networking core with a modern, cyberpunk CLI-inspired **Jetpack Compose (Material 3)** interface, GoShare turns any Android device into an enterprise-grade file server and multi-protocol explorer with zero root requirements.
+**GoShare** is a local-network file sharing, streaming, and storage management app for Android. By pairing an embedded **Go (`sharebridge`)** networking core (compiled via `gomobile`) with a terminal-inspired **Jetpack Compose (Material 3)** UI, GoShare turns any Android device into an FTP/FTPS, SFTP, SMB2/3, and WebDAV server as well as a unified multi-protocol client — with zero root requirements.
 
 ---
 
 ## 🚀 Key Features
 
 ### 🖥️ 1. Multi-Protocol Standalone Servers (`[ 01:SERVER ]`)
-Host files directly from your Android phone or tablet to any PC, Mac, Linux, NAS, Smart TV, or mobile device on your local Wi-Fi or portable hotspot:
+Host files directly from your Android device to Windows, macOS, Linux, NAS, Smart TVs, browsers, or other phones on your Wi-Fi or hotspot:
 
 - **FTP / FTPS Server (RFC 959, 2228, 4217, 3659)**:
-  - High-performance streaming with configurable I/O buffer sizes (32 KB - 1024 KB).
-  - Explicit TLS/FTPS encryption with auto-generated self-signed certificates.
-  - Active & Passive transfer modes (`PASV` port range `port+1` to `port+20`).
-  - RFC 3659 standard UTF-8 `MLSD` / `MLST` directory listings.
-  - Anonymous access toggle or custom username/password security.
-  - Read-Only mode protection.
+  - Configurable I/O buffer size (32 KB – 1024 KB), idle/connection timeouts, and `PASV` port range (`port+1` to `port+20`).
+  - Explicit TLS/FTPS encryption with auto-generated self-signed X.509 certificates.
+  - RFC 3659 UTF-8 `MLSD` / `MLST` directory listings (plus legacy `LIST` toggle) and `MODE Z` deflate compression toggle.
+  - Anonymous access or username/password authentication, Read-Only mode, live connected client list, and one-tap client disconnect/kick.
 - **SFTP / SSH Server (RFC 4253, 4254)**:
-  - Cryptographically secure file transfers using OpenSSH 8.9+ specifications.
-  - Persistent host keys generated in app-private storage across reboots (RSA 2048/4096, ECDSA P-256/P-384/P-521, and Ed25519).
-  - Modern cipher suites: `ChaCha20-Poly1305`, `AES-256-GCM`, `AES-128-GCM`, and Post-Quantum hybrid Key Exchanges (`ML-KEM-768-x25519`).
-  - Supports anonymous passwordless transfers as well as authenticated credentials.
-- **SMB 2.0 / 3.0 Server (CIFS)**:
-  - Native integration with Windows File Explorer (`\\IP\share`), macOS Finder (`smb://IP/share`), Linux Samba, Android TV, and VLC.
-  - Custom share naming, custom workgroups, and unprivileged port **`4450`** default (with dual-bind to `445` if rooted or redirected).
-  - Integrated mDNS (`_smb._tcp`) and WS-Discovery for zero-configuration Windows Network Neighborhood discovery (configurable toggle, disabled by default).
-- **WebDAV Server (HTTP / HTTPS)**:
-  - RFC 4918 standards compliance supporting WebDAV mounts, macOS Finder, Windows Network Locations, and Nextcloud/OwnCloud clients.
-  - Beautiful built-in Web Explorer UI for any browser on the local network (no specialized client needed).
-  - In-browser file uploads, directory creation, streaming audio/video, and search.
+  - Persistent host keys stored in app-private storage across restarts.
+  - Modern SSH cipher and key exchange support including `ChaCha20-Poly1305`, `AES-256-GCM`, `AES-128-GCM`, `Ed25519`, and hybrid Post-Quantum key exchange (`ML-KEM-768-x25519`).
+  - Credential or anonymous passwordless login, plus Read-Only mode protection.
+- **SMB 2.0 / 3.0 Server**:
+  - Works natively with Windows File Explorer (`\\IP\share`), macOS Finder (`smb://IP/share`), Linux Samba, Android TV, and VLC.
+  - Custom server name, share name, and workgroup configuration; defaults to unprivileged port **`4450`** (with dual-bind attempt on standard port `445` when running with root/capabilities).
+  - **Built-in Windows/LAN Discovery Suite**: mDNS (`_smb._tcp` + `.local`), WS-Discovery (UDP `3702` + HTTP metadata port `5357`), LLMNR (UDP `5355`), and NetBIOS responder (UDP `137` when privileged), with seamless IP/network refresh across Wi-Fi/repeater switches.
+- **WebDAV Server (HTTP / HTTPS) & Embedded Browser Web Explorer**:
+  - RFC 4918 WebDAV server supporting OS mounts and WebDAV clients over HTTP or auto-generated self-signed HTTPS, with optional Read-Only mode and Basic Auth.
+  - **Built-in Web Explorer UI** (embedded via `//go:embed` with zero external runtime assets):
+    - SPA breadcrumb navigation, type filter pills (`All`, `Folders`, `Videos`, `Audio`, `Images`, `Docs`), live search filtering, and column sorting.
+    - Drag-and-drop file & folder hierarchy uploads with resumable chunked transfers (`.goshare.part`), directory creation, rename, and delete.
+    - Folder actions for on-the-fly **streaming ZIP archive downloads** (`?action=zip`) and sequential one-by-one folder downloads.
+    - Collapsible/resizable **Transfer Manager sidebar** with real-time progress, speed, Pause/Resume/Cancel controls, and File System Access API streaming writes (with safe native download fallback).
+  - **Built-in Web Media Player & Subtitle Engine**:
+    - Dedicated standalone player view (`?action=player`) with HTTP Range seeking (used both in-page and when opening videos in a new tab).
+    - External subtitle matching (`SRT`, `VTT`, `ASS`/`SSA`, `TTML`, `LRC`) and on-the-fly **embedded Matroska/MKV/WebM & MP4 (`tx3g` / `wvtt`) subtitle extraction** converted cleanly via `go-astisub`.
+    - Supports ASS/SSA positioning tags (`\an1`–`\an9`, `\pos`) plus interactive subtitle styling controls (font size, text color, background opacity, and vertical/bottom offset).
 
 ---
 
-### 📂 2. Remote Client Explorer & Transfer Manager (`[ 02:CLIENT ]`)
-A unified client allowing you to connect to remote servers (FTP, SFTP, SMB, or WebDAV) and browse, upload, download, and manage remote storage:
+### 📂 2. Unified Remote Client Explorer & Transfer Manager (`[ 02:CLIENT ]`)
+Connect to remote **FTP/FTPS, SFTP, SMB2/3, or WebDAV** servers from one interface:
 
-- **Quick Connect & Profiles**:
-  - Save unlimited server profiles with custom labels, hostnames, ports, and credentials.
-  - One-tap quick connect with smart protocol port defaulting (`2121`, `2222`, `4450`, `8080`).
-- **Full-Screen Remote File Explorer**:
-  - Monospace breadcrumb navigation bar and instant directory jumping.
-  - Real-time client-side search filtering.
-  - Multi-criteria file sorting (Name A-Z/Z-A, Size Small-Large/Large-Small, Date Newest-Oldest/Oldest-Newest).
-  - Batch Multi-Selection mode to queue dozens of files for simultaneous download.
-  - Recursive folder downloading (scans and queues entire directory trees).
-  - In-app file uploads from Android document pickers.
-  - Directory creation and remote file/folder deletion.
-- **Dedicated Transfer Manager**:
-  - Separate sub-panel tracking active, queued, finished, and failed transfers.
-  - Live progress bars, transfer speeds, and transfer byte metrics.
-  - Background downloading decoupled from the file explorer.
-  - Controls: `[ RETRY FAILED ]`, `[ CLEAR DONE ]`, `[ CANCEL ALL ]`, and per-item removal `[ X ]`.
-  - Filter transfer queues by status: `ALL`, `QUEUED`, `COMPLETED`, `FAILED`.
-  - One-tap storage target selector to configure the download directory.
+- **Quick Connect, Profiles & QR Scanning**:
+  - Save unlimited server connection profiles with custom names, protocols, hosts, ports, share/paths, and credentials.
+  - One-tap **QR Code Scanner** (camera scanner or decode from saved gallery image) to auto-fill and connect to shared servers.
+- **Monospace Remote File Explorer**:
+  - Breadcrumb navigation, pull/tap refresh, live search filtering, multi-criteria sorting (Name, Size, Date), and hidden dotfile toggle.
+  - **Multi-Selection Mode**: Long-press or toggle selection mode to Select All/None, batch download, or batch delete with confirmation prompts.
+  - Remote file/folder operations: upload from Android document picker, recursive folder download, rename, create folder (`mkdir`), folder size/item stats, and delete.
+- **Built-in Media Proxy & File Previews**:
+  - **Zero-Download Video Streaming**: Embedded loopback HTTP Range Media Proxy streams remote videos over FTP, SFTP, SMB, or WebDAV directly into external players (`VLC`, `mpv`, or default video player).
+  - **In-App Image & Text Previews**: Pinch-to-zoom/pan remote image viewer and monospace text/code previewer (up to 256 KB).
+- **Transfer Queue Manager**:
+  - Tracks `ALL`, `QUEUED`, `COMPLETED`, and `FAILED` transfers with live progress bars, speed/byte telemetry, Pause/Resume, Retry Failed, Cancel All, and per-item dismissal.
+  - Configurable duplicate file conflict policy (`Overwrite`, `Skip`, `Auto-Rename`).
 
 ---
 
-### 📡 3. P2P Quick Share & Network Device Discovery (`[ 03:SHARE ]`)
-Instant device-to-device sharing across your local Wi-Fi or Portable Hotspot:
-
-- **Dual-Engine Auto Discovery**:
-  - **mDNS / DNS-SD (`NsdManager`)**: Advertises and scans for `_goshare._tcp` services with protocol and device metadata.
-  - **UDP Broadcast Beaconing (Port 52424)**: Emits periodic JSON beacon packets to ensure immediate device discovery even on routers or mobile hotspots with multicast/mDNS filtering.
-  - Real-time radar scanner displaying device model, host IP, active protocol badge, and target port.
-- **One-Tap Connect & Browse**:
-  - Tap `[ CONNECT & BROWSE ]` on any discovered peer device to automatically populate credentials, connect the client, and open the remote file directory in seconds.
-- **Sender / Broadcast Mode**:
-  - Pick any protocol (FTP, WebDAV, SMB, SFTP), select a shared folder, and tap `[ START BROADCAST & SHARE ]`.
-  - Your device immediately spins up the background service and advertises itself to nearby GoShare users.
+### 📡 3. P2P Quick Share, Android Share Sheet & Hotspot Tools (`[ 03:SHARE ]`)
+- **Dual-Engine Peer Discovery**:
+  - **mDNS / DNS-SD (`NsdManager`)**: Advertises and discovers `_goshare._tcp` services on the LAN.
+  - **UDP Broadcast Beaconing (Port `52424`)**: JSON broadcast beacons ensure discovery even when routers or mobile hotspots restrict multicast/mDNS.
+  - One-tap `[ CONNECT & BROWSE ]` automatically populates host/protocol/credentials and opens the peer's directory.
+- **QR Sharing & Android Share Sheet Integration**:
+  - Generate scannable connection QR codes for any active server (`FTP`, `SFTP`, `SMB`, `WebDAV`).
+  - **Receive from Android Share Sheet** (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`): Share single or multiple files or text snippets from any app straight into GoShare to stage and broadcast immediately.
+- **Wi-Fi Hotspot Assistant**:
+  - Spin up or manage Local-Only Hotspot credentials and display both **Wi-Fi Join QR** and **Server URL QR** codes for offline peer onboarding.
 
 ---
 
-### ⚙️ 4. Global Configuration (`[ 04:CONFIG ]`)
-- Manage advanced FTP, SFTP, SMB, and WebDAV configuration parameters.
-- Android battery optimization whitelist check (ensures zero throttling during gigabyte file transfers).
-- Storage access permission management.
-- Live client and server activity logs with auto-scroll and quick-copy terminal views.
+### ⚙️ 4. Global Configuration, Quick Settings Tile & Live Terminal Logs (`[ 04:CONFIG ]`)
+- **Android Quick Settings Tile**: Start or stop your preferred server protocol (`SMB`, `FTP`, `WebDAV`, or `SFTP`) directly from Android Quick Settings (with one-tap pinning on Android 13+).
+- **Background Reliability & Storage**:
+  - Foreground Services (`dataSync`) with live status notifications, `PARTIAL_WAKE_LOCK`, and `WIFI_MODE_FULL_LOW_LATENCY` / `WIFI_MODE_FULL_HIGH_PERF` controls.
+  - Battery optimization exemption helper, Android 11+ `MANAGE_EXTERNAL_STORAGE` / Storage Access Framework (`OpenDocumentTree`) integration, and quick download folder shortcuts (`--downloads`, `--documents`, `--movies`, `--pictures`, `--dcim`).
+- **Concise vs Verbose Terminal Log Viewer**:
+  - Switch live logs between clean **Concise Events** (connections, transfers, errors) and **Verbose Stream** (wire handshakes, protocol commands, discovery packets), backed by a fast bounded log buffer with one-tap copy and clear.
 
 ---
 
@@ -105,9 +104,9 @@ Instant device-to-device sharing across your local Wi-Fi or Portable Hotspot:
 |:---:|:---:|
 | <img src="docs/screenshots/01_server_console.png" width="360" alt="Server Console" /><br><sub>*Multi-protocol dashboard with connection telemetry, port bindings & live terminal logs*</sub> | <img src="docs/screenshots/02_client_explorer.png" width="360" alt="Client Explorer" /><br><sub>*Monospace file browser with breadcrumbs, multi-select batch queueing & folder actions*</sub> |
 
-| **03. P2P Quick Share Radar (`[ 03:SHARE ]`)** | **04. Open WebUI-Inspired WebDAV Browser UI** |
+| **03. P2P Quick Share Radar (`[ 03:SHARE ]`)** | **04. WebDAV Browser UI & Player** |
 |:---:|:---:|
-| <img src="docs/screenshots/03_share_radar.png" width="360" alt="P2P Share Radar" /><br><sub>*Real-time mDNS & UDP broadcast scanner with one-tap device connection*</sub> | <img src="docs/screenshots/04_webdav_browser_ui.png" width="360" alt="WebDAV Web Interface" /><br><sub>*Clean web portal with 3-dot folder context menus, zip downloads & streaming playback*</sub> |
+| <img src="docs/screenshots/03_share_radar.png" width="360" alt="P2P Share Radar" /><br><sub>*Real-time mDNS & UDP broadcast scanner with one-tap device connection*</sub> | <img src="docs/screenshots/04_webdav_browser_ui.png" width="360" alt="WebDAV Web Interface" /><br><sub>*Web portal with transfer sidebar, zip downloads & subtitle-enabled media playback*</sub> |
 
 | **05. Transfer Queue & Progress Manager** | **06. Global Configuration & Logs (`[ 04:CONFIG ]`)** |
 |:---:|:---:|
@@ -118,83 +117,96 @@ Instant device-to-device sharing across your local Wi-Fi or Portable Hotspot:
 ## 🔒 Android System Constraints Handled
 
 1. **Unprivileged Ports (> 1024)**:
-   - Non-rooted Android devices restrict standard ports (FTP 21, SSH 22, SMB 445).
-   - GoShare defaults to unprivileged ports (`2121`, `2222`, `4450`, `8080`) while retaining dual-binding support for port `445`/`21` if running on rooted environments.
-2. **Background Execution & Battery Management**:
-   - Background servers run inside Android `ForegroundService` with persistent status notifications showing live connection counters and one-tap shutoff.
-   - Holds `PARTIAL_WAKE_LOCK` and `WIFI_MODE_FULL_HIGH_PERF` to prevent Wi-Fi power-saving mode and deep sleep from terminating active file transfers.
+   - Non-rooted Android devices restrict binding privileged ports (`21`, `22`, `445`).
+   - GoShare defaults to `2121` (FTP), `2222` (SFTP), `4450` (SMB), and `8080` (WebDAV), with optional dual-binding to `445` when privileged.
+2. **Background Execution & Doze**:
+   - Servers execute inside Android `ForegroundService` instances with user-configurable WakeLock and Wi-Fi power locks.
 3. **Storage Access**:
-   - Implements `MANAGE_EXTERNAL_STORAGE` ("All Files Access") on Android 11+ (API 30+) to ensure read/write access to external storage roots.
-   - Integrates Storage Access Framework (`OpenDocumentTree`) for folder picking.
+   - Supports `MANAGE_EXTERNAL_STORAGE` on Android 11+ (API 30+), legacy external storage on Android 7–10, and `OpenDocumentTree` folder picking.
 4. **Non-Blocking I/O**:
-   - All network handshakes, discovery sweeps, and Go native calls run asynchronously on Kotlin `Dispatchers.IO` coroutines to guarantee 60fps UI fluidity.
+   - Network discovery, protocol calls, and file transfers run off the main thread via Kotlin `Dispatchers.IO` coroutines and Go goroutines.
 
 ---
 
 ## 🛠️ Building & Developing
 
 ### Prerequisites
-- **Go**: 1.22+ installed and added to `PATH`.
-- **Gomobile**:
+- **Go**: `1.26+` (matching [`sharebridge/go.mod`](sharebridge/go.mod)) added to `PATH`.
+- **Gomobile & Gobind**:
   ```bash
   go install golang.org/x/mobile/cmd/gomobile@latest
   go install golang.org/x/mobile/cmd/gobind@latest
   gomobile init
   ```
-- **Android SDK & NDK**: Installed via Android Studio (API 24+ / Android 7.0+).
-- **JDK**: Java 17+ (e.g. Android Studio JBR).
+- **Android SDK & NDK**: API 24+ / `compileSdk = 34` and Android NDK installed (`ANDROID_HOME` set, e.g., `$HOME/Android/Sdk`).
+- **JDK**: Java 17–21 (e.g., Android Studio JBR or Temurin). If your system `java` is newer than JDK 21, configure `org.gradle.java.home=/path/to/jdk-21` in `~/.gradle/gradle.properties`.
 
-### 1. Compile the Go Bridge (`sharebridge.aar`)
+### 1. Run Go Core Tests
 ```bash
-# From project root:
-./build_aar.sh
+cd sharebridge
+go vet ./...
+go test -count=1 -timeout 60s ./...
 ```
-This script runs `gomobile bind` with target `android/arm64` (see `scripts/build_aar.sh` for multi-ABI targets) and outputs `sharebridge.aar` to `android/app/libs/`. If `sharebridge.aar` is missing when running Gradle, `preBuild` automatically invokes `./build_aar.sh`.
 
-### 2. Build Debug APK
+### 2. Compile the Go Bridge (`sharebridge.aar`)
+Compiled `.aar`/`.jar` files in `android/app/libs/` are gitignored to keep the repository source-only. Build the Android bridge with:
+```bash
+# Fast arm64 build for development:
+./build_aar.sh
+
+# Or build all Android ABIs (arm64-v8a, armeabi-v7a, x86_64, x86):
+./scripts/build_aar.sh
+```
+> **Note**: When building with Gradle, `preBuild` (`ensureSharebridgeAar`) automatically invokes `./build_aar.sh` if `android/app/libs/sharebridge.aar` is missing.
+
+### 3. Build Debug APK & Run Android Unit Tests
 ```bash
 cd android
-./gradlew assembleDebug
+./gradlew assembleDebug testDebugUnitTest
 ```
-The resulting debug APK will be generated at:
-`android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`.
+Output APK: `android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk` (also archived under `Releases/GoShare_debug_builds/`).
 
-### 3. Build Production Release APK
+### 4. Build Production Release APK
 ```bash
 cd android
 ./gradlew assembleRelease
 ```
-The minified, optimized release APK will be generated at:
-`android/app/build/outputs/apk/release/app-arm64-v8a-release.apk`
-and archived to `Releases/GoShare/GoShare.apk` (customizable via `-Pgoshare.archiveDir` or `GOSHARE_ARCHIVE_DIR`).
+Output APK: `android/app/build/outputs/apk/release/app-arm64-v8a-release.apk`, archived to `Releases/GoShare/GoShare.apk` (customizable via `-Pgoshare.archiveDir=/your/path` or `GOSHARE_ARCHIVE_DIR`).
+
+### 5. Continuous Integration
+GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) automatically verifies `go vet` / `go test`, compiles `sharebridge.aar`, builds the debug APK, and uploads the APK artifact on pushes and pull requests to `main`.
 
 ---
 
 ## 🤝 Acknowledgements & Open Source Credits
 
-GoShare is built on the shoulders of giants. We express our deepest gratitude to the creators and maintainers of the following open-source projects, libraries, and specifications that made GoShare possible:
+GoShare is built on the work of the open-source community. Deepest thanks to the maintainers of these libraries and tools:
 
-### 🌐 Go Networking & Protocol Implementations
-- **[ftpserverlib](https://github.com/fclairamb/ftpserverlib)** by Florent Clairambault — Full-featured, extensible FTP/FTPS server engine powering GoShare's FTP server service.
-- **[afero](https://github.com/spf13/afero)** by Steve Francia (spf13) — Abstract filesystem interface for Go, providing seamless storage driver abstraction for FTP virtual file systems.
-- **[jlaffaye/ftp](https://github.com/jlaffaye/ftp)** by Julien Laffaye — High-performance, RFC-compliant Go FTP client package utilized in GoShare's unified client engine.
-- **[pkg/sftp](https://github.com/pkg/sftp)** by Dave Cheney & the SFTP contributors — Pure Go SFTP subsystem used for both the SFTP server handler and remote SFTP client connections.
-- **[golang.org/x/crypto/ssh](https://pkg.go.dev/golang.org/x/crypto/ssh)** by the Go Authors — Low-level cryptographic primitives and SSH 2.0 protocol engine underlying GoShare's secure SFTP server.
-- **[macos-fuse-t/go-smb2](https://github.com/macos-fuse-t/go-smb2)** — Pure Go SMB2 / SMB3 server implementation and virtual filesystem integration powering GoShare's embedded SMB server.
-- **[cloudsoda/go-smb2](https://github.com/cloudsoda/go-smb2)** & **[hirochachacha/go-smb2](https://github.com/hirochachacha/go-smb2)** — High-performance SMB2/3 client library for Go, enabling remote Windows share exploration and transfers.
-- **[golang.org/x/net/webdav](https://pkg.go.dev/golang.org/x/net/webdav)** by the Go Authors — RFC 4918 WebDAV filesystem server implementation driving the WebDAV server and embedded browser web interface.
-- **[gowebdav](https://github.com/studio-b12/gowebdav)** by Studio B12 — Reliable WebDAV client package used in GoShare's multi-protocol client explorer.
-- **[logrus](https://github.com/sirupsen/logrus)** by Simon Eskildsen — Structured logging framework for Go, powering server event logging and real-time Android terminal feeds.
-- **[Gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile)** by the Go Authors — Language bindings generator producing `.aar` archives and JNI bridge glue between Go and Kotlin.
+### 🌐 Go Networking, Protocol & Media Libraries
+- **[ftpserverlib](https://github.com/fclairamb/ftpserverlib)** by Florent Clairambault — Extensible FTP/FTPS server engine powering GoShare's FTP server service.
+- **[afero](https://github.com/spf13/afero)** by Steve Francia (`spf13`) — Filesystem abstraction layer for Go used by the FTP server virtual filesystem.
+- **[jlaffaye/ftp](https://github.com/jlaffaye/ftp)** by Julien Laffaye — RFC-compliant Go FTP client used in the unified client and media proxy.
+- **[pkg/sftp](https://github.com/pkg/sftp)** by Dave Cheney & contributors — Pure Go SFTP subsystem for both SFTP server hosting and remote SFTP client access.
+- **[golang.org/x/crypto/ssh](https://pkg.go.dev/golang.org/x/crypto/ssh)** by the Go Authors — SSH 2.0 transport, host-key handling, and modern ciphers powering the SFTP server and client.
+- **[macos-fuse-t/go-smb2](https://github.com/macos-fuse-t/go-smb2)** (adapted from **[hirochachacha/go-smb2](https://github.com/hirochachacha/go-smb2)**) — Pure Go SMB2/SMB3 server implementation vendored and extended in `sharebridge/third_party/go-smb2`.
+- **[cloudsoda/go-smb2](https://github.com/cloudsoda/go-smb2)** — Go SMB2/SMB3 client library powering remote Windows/Samba share browsing and transfers.
+- **[golang.org/x/net/webdav](https://pkg.go.dev/golang.org/x/net/webdav)** by the Go Authors — RFC 4918 WebDAV handler backing the HTTP/HTTPS WebDAV server and Web Explorer UI.
+- **[gowebdav](https://github.com/studio-b12/gowebdav)** by Studio B12 — Go WebDAV client library used in the unified client explorer.
+- **[go-astisub](https://github.com/asticode/go-astisub)** (with `go-astikit` / `go-astits`) by Quentin Renard (`asticode`) — Subtitle parsing, ASS/SSA tag handling, and VTT conversion powering GoShare's WebDAV video player subtitles.
+- **[logrus](https://github.com/sirupsen/logrus)** by Simon Eskildsen — Structured logger used across server and protocol internals.
+- **[pkg/xattr](https://github.com/pkg/xattr)** — Extended filesystem attribute bindings for Go.
+- **[Gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile)** & **[golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys)** by the Go Authors — Cross-compilation toolchain generating `sharebridge.aar` JNI bindings and OS syscall primitives.
 
-### 📱 Android & Kotlin Ecosystem
-- **[Jetpack Compose](https://developer.android.com/jetpack/compose)** by Google & Android Open Source Project — Modern declarative UI toolkit for native Android, driving GoShare's Material 3 cyberpunk aesthetic.
-- **[Kotlin Coroutines & StateFlow](https://github.com/Kotlin/kotlinx.coroutines)** by JetBrains — Reactive asynchronous programming framework ensuring non-blocking background I/O and silky 60fps UI rendering.
-- **[Material Design Icons](https://github.com/google/material-design-icons)** by Google — Vector iconography used across the app and remote file explorers.
+### 📱 Android, Kotlin & QR Ecosystem
+- **[Jetpack Compose & Material 3](https://developer.android.com/jetpack/compose)** (including `material-icons-extended`) by Google & AOSP — Declarative UI framework driving GoShare's terminal-inspired interface.
+- **[AndroidX Core, Lifecycle & Activity Compose](https://developer.android.com/jetpack/androidx)** — Modern Android Jetpack components for foreground services, Quick Settings tiles, and Compose integration.
+- **[Kotlin Coroutines & StateFlow](https://github.com/Kotlin/kotlinx.coroutines)** by JetBrains — Structured concurrency for non-blocking I/O and reactive UI state.
+- **[ZXing (`com.google.zxing:core`)](https://github.com/zxing/zxing)** — QR code generation and gallery image decoding for instant server and Wi-Fi hotspot pairing.
+- **[ZXing Android Embedded](https://github.com/journeyapps/zxing-android-embedded)** by JourneyApps — Embedded camera QR code scanner activity used for one-tap client onboarding.
 
 ---
 
 ## 📄 License
 
 This project is licensed under the [MIT License](LICENSE).
-Feel free to contribute, open issues, or submit pull requests!
+Contributions, issues, and pull requests are welcome!
