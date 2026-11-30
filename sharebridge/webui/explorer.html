@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23238636'/%3E%3Ctext x='16' y='21.5' font-family='monospace' font-size='15' font-weight='bold' text-anchor='middle' fill='%23ffffff'%3EGS%3C/text%3E%3C/svg%3E">
+  <title>GoShare &mdash; {{.CurrentPath}}</title>
+  <style>
+{{uiStyles}}  </style>
+</head>
+<body{{if .StandaloneMode}} class="standalone-player"{{end}}>
+
+  {{if not .ReadOnly}}
+  <div id="dropzone-overlay">
+    <div style="border: 2px dashed rgba(255,255,255,0.5); border-radius: 12px; padding: 48px 64px; text-align: center;">
+      Drop files here to upload to {{.CurrentPath}}
+    </div>
+  </div>
+  {{end}}
+
+  <div class="app-layout">
+    <div class="main-content">
+    <!-- Header -->
+    <header class="header">
+      <div class="header-brand">
+        <svg class="brand-icon" viewBox="0 0 24 24">
+          <path d="M4 17l6-6-6-6M12 19h8"/>
+        </svg>
+        <span class="brand-title">GoShare Storage</span>
+        <div class="badge-group">
+          {{if .IsHTTPS}}
+          <span class="pill-badge pill-badge-secure">
+            <svg class="svg-icon" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            HTTPS
+          </span>
+          {{else}}
+          <span class="pill-badge">HTTP</span>
+          {{end}}
+
+          {{if .ReadOnly}}
+          <span class="pill-badge pill-badge-warning">READ-ONLY</span>
+          {{else}}
+          <span class="pill-badge">READ / WRITE</span>
+          {{end}}
+        </div>
+      </div>
+      <div style="font-size: 11px; color: var(--text-dim);">
+        {{.ItemCount}} items &bull; {{.TotalSize}}
+      </div>
+    </header>
+
+    <!-- Breadcrumb Bar -->
+    <nav class="breadcrumb-nav" id="breadcrumb-nav">
+      {{range $i, $crumb := .Breadcrumbs}}
+        {{if gt $i 0}}
+          <span class="breadcrumb-separator">/</span>
+        {{end}}
+        {{if eq $crumb.URL $.CurrentPath}}
+          <span class="breadcrumb-current">{{$crumb.Name}}</span>
+        {{else}}
+          <a class="breadcrumb-link" href="{{$crumb.URL}}" onclick="navigateFolder(this.getAttribute('href'), event)">{{$crumb.Name}}</a>
+        {{end}}
+      {{end}}
+    </nav>
+
+    <!-- Controls Bar -->
+    <div class="controls-bar">
+      <div class="controls-left">
+        {{if not .ReadOnly}}
+        <!-- Hidden file & folder input for button upload -->
+        <form id="upload-form" action="?action=upload" method="post" enctype="multipart/form-data" style="display:none;">
+          <input type="file" id="file-input" name="files" multiple onchange="handleFileInputChange(this)">
+          <input type="file" id="folder-input" name="files" webkitdirectory directory multiple onchange="handleFolderInputChange(this)">
+        </form>
+
+        <button type="button" class="btn btn-primary" onclick="document.getElementById('file-input').click()">
+          <svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+          Upload Files
+        </button>
+
+        <button type="button" class="btn" onclick="document.getElementById('folder-input').click()">
+          <svg class="svg-icon" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2zM12 11v6M9 14h6"/></svg>
+          Upload Folder
+        </button>
+
+        <button type="button" class="btn" onclick="showMkdirModal()">
+          <svg class="svg-icon" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2zM12 11v6M9 14h6"/></svg>
+          New Folder
+        </button>
+        {{end}}
+
+        <!-- Current Folder Download Menu -->
+        <div class="folder-dropdown-wrap">
+          <button type="button" class="btn" onclick="toggleCurrentFolderMenu(event)">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+            Download Folder
+            <svg class="svg-icon" style="width:12px; height:12px; margin-left:2px;" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div id="current-folder-menu" class="folder-menu" onclick="event.stopPropagation()">
+            <div class="folder-menu-header" id="current-folder-menu-header">Folder Options</div>
+            <div id="current-folder-zip" class="folder-menu-item" onclick="downloadCurrentFolderZip()">
+              <svg viewBox="0 0 24 24"><path d="M21 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v3m18 0v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8m18 0H3m7 4h4"/></svg>
+              Download as ZIP
+            </div>
+            <div id="current-folder-one-by-one" class="folder-menu-item" onclick="downloadFolderFilesOneByOne('{{.CurrentPath}}')">
+              <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+              Download Files (One-by-One)
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="controls-right">
+        <div class="filter-pills" id="type-filter-pills">
+          <button type="button" class="filter-pill active" data-filter="all" onclick="setTypeFilter('all')">All</button>
+          <button type="button" class="filter-pill" data-filter="folder" onclick="setTypeFilter('folder')">Folders</button>
+          <button type="button" class="filter-pill" data-filter="video" onclick="setTypeFilter('video')">Videos</button>
+          <button type="button" class="filter-pill" data-filter="audio" onclick="setTypeFilter('audio')">Audio</button>
+          <button type="button" class="filter-pill" data-filter="image" onclick="setTypeFilter('image')">Images</button>
+          <button type="button" class="filter-pill" data-filter="document" onclick="setTypeFilter('document')">Docs</button>
+        </div>
+        <div class="search-wrapper">
+          <svg class="search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+          <input type="text" id="filter-input" class="search-input" placeholder="Search files..." oninput="filterFiles()">
+        </div>
+      </div>
+    </div>
+
+    <!-- File Explorer Table -->
+    <div class="table-card">
+      <table class="file-table">
+        <thead>
+          <tr>
+            <th class="col-name sortable" onclick="sortTable('name')" title="Sort by Name">
+              <span>Name</span>
+              <span class="sort-indicator" id="sort-name-indicator"></span>
+            </th>
+            <th class="col-size sortable" onclick="sortTable('size')" title="Sort by Size">
+              <span>Size</span>
+              <span class="sort-indicator" id="sort-size-indicator"></span>
+            </th>
+            <th class="col-date sortable" onclick="sortTable('date')" title="Sort by Date Modified">
+              <span>Modified</span>
+              <span class="sort-indicator" id="sort-date-indicator"></span>
+            </th>
+            <th class="col-actions">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="file-table-body">
+          {{if .HasParent}}
+          <tr class="parent-row" data-name="..">
+            <td class="col-name">
+              <div class="file-name-cell">
+                <svg class="file-icon icon-folder" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+                <a class="parent-link" href="{{.ParentURL}}" onclick="navigateFolder(this.getAttribute('href'), event)">Back</a>
+              </div>
+            </td>
+            <td class="col-size">-</td>
+            <td class="col-date">-</td>
+            <td class="col-actions"></td>
+          </tr>
+          {{end}}
+
+          {{range .Items}}
+          <tr class="file-row" data-name="{{.Name}}" data-size="{{.SizeBytes}}" data-time="{{.ModTimeUnix}}" data-isdir="{{if .IsDir}}1{{else}}0{{end}}" data-type="{{.IconType}}">
+            <td class="col-name">
+              <div class="file-name-cell">
+                {{if .IsDir}}
+                  <svg class="file-icon icon-folder" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                  <a class="file-link file-link-dir" href="{{.URL}}" onclick="navigateFolder(this.getAttribute('href'), event)">{{.Name}}</a>
+                {{else if eq .IconType "video"}}
+                  <svg class="file-icon icon-video" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3V9z"/></svg>
+                  <a class="file-link" href="{{.URL}}" data-url="{{.URL}}" data-name="{{.Name}}" data-type="video" data-size="{{.SizeFormatted}}" onclick="handleMediaClick(this, event)">{{.Name}}</a>
+                  <span class="media-stream-badge">STREAM</span>
+                {{else if eq .IconType "audio"}}
+                  <svg class="file-icon icon-audio" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                  <a class="file-link" href="{{.URL}}" data-url="{{.URL}}" data-name="{{.Name}}" data-type="audio" data-size="{{.SizeFormatted}}" onclick="handleMediaClick(this, event)">{{.Name}}</a>
+                  <span class="media-stream-badge">STREAM</span>
+                {{else if eq .IconType "image"}}
+                  <svg class="file-icon icon-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+                  <a class="file-link" href="{{.URL}}" data-url="{{.URL}}" data-name="{{.Name}}" data-size="{{.SizeFormatted}}" onclick="handleImageClick(this, event)">{{.Name}}</a>
+                {{else if eq .IconType "archive"}}
+                  <svg class="file-icon icon-archive" viewBox="0 0 24 24"><path d="M21 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v3m18 0v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8m18 0H3m7 4h4"/></svg>
+                  <a class="file-link" href="{{.URL}}">{{.Name}}</a>
+                {{else if eq .IconType "code"}}
+                  <svg class="file-icon icon-code" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                  <a class="file-link" href="{{.URL}}">{{.Name}}</a>
+                {{else}}
+                  <svg class="file-icon icon-document" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6"/></svg>
+                  <a class="file-link" href="{{.URL}}">{{.Name}}</a>
+                {{end}}
+              </div>
+            </td>
+            <td class="col-size">{{.SizeFormatted}}</td>
+            <td class="col-date">{{.ModTime}}</td>
+            <td class="col-actions">
+              <div style="display:inline-flex; gap: 4px; align-items: center; justify-content: flex-end;">
+                {{if .IsMedia}}
+                <button type="button" class="btn-icon-only btn-icon-play" title="Stream Media" data-url="{{.URL}}" data-name="{{.Name}}" data-type="{{.IconType}}" data-size="{{.SizeFormatted}}" onclick="handleMediaClick(this, event)">
+                  <svg class="svg-icon" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                </button>
+                {{end}}
+
+                {{if .IsDir}}
+                <!-- Folder Download Options Dropdown -->
+                <div class="folder-dropdown-wrap">
+                  <button type="button" class="btn-icon-only" title="Download Folder Options" onclick="toggleRowFolderMenu(event, this)">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></svg>
+                  </button>
+                  <div class="folder-menu row-folder-menu" onclick="event.stopPropagation()">
+                    <div class="folder-menu-header">{{.Name}}</div>
+                    <div class="folder-menu-item" onclick="downloadFileWithProgress('{{.URL}}?action=zip', '{{.Name}}.zip')">
+                      <svg viewBox="0 0 24 24"><path d="M21 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v3m18 0v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8m18 0H3m7 4h4"/></svg>
+                      Download as ZIP
+                    </div>
+                    <div class="folder-menu-item" onclick="downloadFolderFilesOneByOne('{{.URL}}')">
+                      <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+                      Download Files (One-by-One)
+                    </div>
+                  </div>
+                </div>
+                {{else}}
+                <button type="button" class="btn-icon-only" title="Download file" onclick="downloadFileWithProgress('{{.URL}}?download=1', '{{.Name}}')">
+                  <svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+                </button>
+                {{end}}
+
+                {{if not $.ReadOnly}}
+                <button type="button" class="btn-icon-only btn-icon-danger" title="Delete" onclick="deleteItem('{{.Name}}', event)">
+                  <svg class="svg-icon" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></svg>
+                </button>
+                {{end}}
+              </div>
+            </td>
+          </tr>
+          {{end}}
+
+          {{if and (not .Items) (not .HasParent)}}
+          <tr>
+            <td colspan="4">
+              <div class="empty-state">
+                <svg class="svg-icon" style="width:36px; height:36px; stroke: var(--text-dim);" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                <p>This directory is empty.</p>
+                {{if not .ReadOnly}}
+                <p style="font-size: 12px; color: var(--text-dim);">Drop files here or click Upload above.</p>
+                {{end}}
+              </div>
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Footer -->
+    <footer class="footer">
+      <span>GoShare WebDAV Server &bull; RFC 4918</span>
+      <span>{{if .IsHTTPS}}HTTPS Encrypted{{else}}HTTP Standard{{end}}</span>
+    </footer>
+    </div> <!-- /main-content -->
+
+    <!-- Draggable Resizer -->
+    <div id="transfer-resizer" class="transfer-resizer" title="Drag to resize Transfer Manager"></div>
+
+    <!-- Right Side Transfer Manager Section -->
+    <aside id="transfer-sidebar" class="transfer-sidebar">
+      <!-- Full Panel -->
+      <div class="transfer-sidebar-full">
+        <div class="transfer-header">
+          <div class="transfer-title">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+            Transfer Manager
+          </div>
+          <div class="transfer-actions">
+            <button type="button" class="btn-icon-only" title="Clear Completed" onclick="clearCompletedTransfers()">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+            </button>
+            <button type="button" class="btn-icon-only" title="Collapse Sidebar" onclick="toggleSidebarCollapse()">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="transfer-list" class="transfer-list">
+          <div class="transfer-empty" id="transfer-empty">
+            <svg class="svg-icon" style="width:32px; height:32px;" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <span style="font-weight:600; color:var(--text-muted);">No Transfers Yet</span>
+            <span style="font-size:11px;">Upload or download files to track real-time progress here.</span>
+          </div>
+        </div>
+
+        <div class="transfer-footer">
+          <span id="transfer-summary-count">0 items</span>
+          <span id="transfer-summary-speed">Idle</span>
+        </div>
+      </div>
+    </aside>
+  </div> <!-- /app-layout -->
+
+  {{if not .ReadOnly}}
+  <!-- New Folder Modal -->
+  <div id="mkdir-modal" class="modal-backdrop">
+    <div class="modal-box">
+      <div class="modal-title">Create New Folder</div>
+      <form id="mkdir-form" onsubmit="submitMkdir(event)">
+        <input type="text" name="dirname" id="mkdir-name" class="modal-input" placeholder="Folder name" required autofocus>
+        <div class="modal-actions">
+          <button type="button" class="btn" onclick="hideMkdirModal()">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Upload Progress Modal -->
+  <div id="progress-modal" class="modal-backdrop">
+    <div class="modal-box" style="text-align: center; max-width: 380px;">
+      <div id="progress-title" class="modal-title" style="margin-bottom: 14px;">Uploading files...</div>
+      <div style="background: var(--btn-bg); border-radius: 9999px; height: 8px; overflow: hidden; margin-bottom: 12px; border: 1px solid var(--border);">
+        <div id="progress-bar" style="background: var(--accent); width: 0%; height: 100%; transition: width 0.15s ease;"></div>
+      </div>
+      <div id="progress-text" style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">0%</div>
+      <div class="modal-actions" style="justify-content: center;">
+        <button type="button" class="btn" onclick="hideProgressModal()">Run in Background</button>
+      </div>
+    </div>
+  </div>
+  {{end}}
+
+  <!-- Custom WebUI Media Player Modal -->
+  <div id="media-modal" class="media-player-backdrop{{if .StandaloneMode}} show{{end}}" data-standalone="{{if .StandaloneMode}}1{{else}}0{{end}}" data-autoplay-url="{{.AutoPlayURL}}" data-autoplay-name="{{.AutoPlayName}}" data-autoplay-type="{{.AutoPlayType}}" data-autoplay-size="{{.AutoPlaySize}}" data-autoplay-time="{{.AutoPlayTime}}" data-autoplay-sub="{{.AutoPlaySub}}" data-back-url="{{.BackFolderURL}}" onclick="handleMediaBackdropClick(event)">
+    <div class="media-player-box" onclick="event.stopPropagation()">
+      <!-- Player Header -->
+      <div class="media-header">
+        <div class="media-header-left">
+          <span id="media-type-badge" class="media-badge">VIDEO</span>
+          <span id="media-title" class="media-title" title="">filename.mp4</span>
+          <span id="media-size" class="media-size-badge">0 MB</span>
+          <span class="media-live-badge"><span class="live-dot"></span>HTTP 206 RANGE STREAM</span>
+        </div>
+        <div class="media-header-right">
+          <button type="button" class="btn-icon-only" id="btn-copy-kodi" title="Copy Direct Stream URL for Kodi / VLC" onclick="copyStreamUrl(event)">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          </button>
+          {{if .StandaloneMode}}
+          <a id="media-back-link" href="{{.BackFolderURL}}" class="btn-icon-only" title="Back to Folder">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          </a>
+          {{else}}
+          <a id="media-ext-link" href="#" target="_blank" rel="noopener" onclick="handleOpenNewTab(this)" class="btn-icon-only" title="Open in new tab">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3"/></svg>
+          </a>
+          {{end}}
+          <a id="media-download-link" href="#" download="" class="btn-icon-only" title="Download file">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+          </a>
+          <button type="button" class="btn-icon-only" title="Close [Esc]" onclick="closeMediaPlayer()">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Video / Audio Screen -->
+      <div class="media-stage" id="media-stage">
+        <!-- Video Element -->
+        <video id="webui-video" preload="metadata" playsinline></video>
+        <div id="subtitle-overlay" class="subtitle-overlay" aria-live="polite"></div>
+
+        <!-- Audio Deck Element (shown for audio files) -->
+        <div id="webui-audio-deck" class="audio-deck">
+          <div class="audio-deck-visual">
+            <div class="audio-icon-wrap">
+              <svg class="audio-deck-icon" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+            </div>
+            <!-- Animated Equalizer Bars -->
+            <div class="audio-eq-bars" id="audio-eq">
+              <span class="eq-bar"></span>
+              <span class="eq-bar"></span>
+              <span class="eq-bar"></span>
+              <span class="eq-bar"></span>
+              <span class="eq-bar"></span>
+              <span class="eq-bar"></span>
+              <span class="eq-bar"></span>
+              <span class="eq-bar"></span>
+              <span class="eq-bar"></span>
+              <span class="eq-bar"></span>
+              <span class="eq-bar"></span>
+              <span class="eq-bar"></span>
+            </div>
+          </div>
+          <div class="audio-deck-info">
+            <div id="audio-deck-title" class="audio-deck-title">Audio Track</div>
+            <div class="audio-deck-sub" id="audio-deck-sub">Direct HTTP progressive streaming &bull; Seek anywhere</div>
+          </div>
+        </div>
+
+        <!-- Buffering Indicator overlay -->
+        <div id="media-buffering" class="media-buffering-overlay">
+          <div class="media-spinner"></div>
+        </div>
+      </div>
+
+      <!-- Custom Player Controls Bar (Open WebUI Monospace Theme) -->
+      <div class="player-controls">
+        <!-- Timeline / Scrubber -->
+        <div class="scrubber-container" id="scrubber-container" onmousemove="handleScrubberHover(event)" onmouseleave="hideScrubberHover()" onclick="seekByScrubber(event)">
+          <div class="scrubber-track">
+            <div id="scrubber-buffer" class="scrubber-buffer"></div>
+            <div id="scrubber-progress" class="scrubber-progress"></div>
+            <div id="scrubber-thumb" class="scrubber-thumb"></div>
+          </div>
+          <div id="scrubber-tooltip" class="scrubber-tooltip">00:00</div>
+        </div>
+
+        <!-- Action Row -->
+        <div class="controls-action-row">
+          <div class="controls-action-left">
+            <button type="button" class="ctrl-btn" id="btn-play-pause" title="Play / Pause [Space]" onclick="togglePlayPause()">
+              <svg id="icon-play" class="svg-icon-lg" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <svg id="icon-pause" class="svg-icon-lg" style="display:none;" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            </button>
+            <button type="button" class="ctrl-btn" title="Rewind 10s [Left Arrow]" onclick="seekRelative(-10)">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M11 19l-9-7 9-7v14zM22 19l-9-7 9-7v14z"/></svg>
+              <span class="ctrl-btn-sub">10s</span>
+            </button>
+            <button type="button" class="ctrl-btn" title="Forward 10s [Right Arrow]" onclick="seekRelative(10)">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M13 19l9-7-9-7v14zM2 19l9-7-9-7v14z"/></svg>
+              <span class="ctrl-btn-sub">10s</span>
+            </button>
+            <div class="time-display">
+              <span id="time-current">00:00</span>
+              <span class="time-sep">/</span>
+              <span id="time-duration">00:00</span>
+            </div>
+          </div>
+
+          <div class="controls-action-right">
+            <!-- Volume Control -->
+            <div class="volume-box">
+              <button type="button" class="ctrl-btn" id="btn-volume" title="Mute / Unmute [M]" onclick="toggleMute()">
+                <svg id="icon-vol-high" class="svg-icon" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                <svg id="icon-vol-mute" class="svg-icon" style="display:none;" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+              </button>
+              <input type="range" id="vol-slider" min="0" max="1" step="0.05" value="1" class="vol-slider" oninput="changeVolume(this.value)">
+            </div>
+
+            <!-- Subtitles Dropdown (CC) -->
+            <div class="subtitle-dropdown-container" id="subtitle-container">
+              <button type="button" class="ctrl-btn" id="btn-cc" title="Subtitles [C]" onclick="toggleSubtitleMenu(event)">
+                <svg class="svg-icon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15h4M7 11h2M7 9h4M15 15h2M13 11h4M13 9h2"/></svg>
+              </button>
+              <div id="subtitle-menu" class="subtitle-menu" onclick="event.stopPropagation()">
+                <div class="subtitle-menu-header">Subtitles</div>
+                <div id="subtitle-track-list">
+                  <div class="subtitle-item active" onclick="selectSubtitleTrackObj(null)">Off</div>
+                </div>
+                <div class="subtitle-menu-divider"></div>
+                <label class="subtitle-item subtitle-upload-btn">
+                  <svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+                  Upload (.srt, .vtt, .ass)
+                  <input type="file" id="sub-file-input" accept=".srt,.vtt,.ass,.ssa" style="display:none;" onchange="handleLocalSubtitleUpload(this)">
+                </label>
+                <div class="subtitle-menu-divider"></div>
+                <div class="subtitle-style-section">
+                  <div class="subtitle-style-head">
+                    <span>Appearance &amp; Position</span>
+                    <button type="button" class="subtitle-reset-btn" onclick="resetSubtitleStyle(event)">Reset</button>
+                  </div>
+                  <div class="subtitle-style-row">
+                    <div class="subtitle-style-label">
+                      <span>Bottom Offset</span>
+                      <span id="sub-pos-val">8%</span>
+                    </div>
+                    <input type="range" id="sub-pos-slider" class="subtitle-style-slider" min="2" max="36" step="1" value="8" oninput="updateSubtitleStyle({bottomPct: Number(this.value)}, true)">
+                  </div>
+                  <div class="subtitle-style-row">
+                    <div class="subtitle-style-label">
+                      <span>Font Size</span>
+                      <span id="sub-size-val">22px</span>
+                    </div>
+                    <input type="range" id="sub-size-slider" class="subtitle-style-slider" min="14" max="42" step="1" value="22" oninput="updateSubtitleStyle({fontSize: Number(this.value)}, true)">
+                  </div>
+                  <div class="subtitle-style-row">
+                    <div class="subtitle-style-label"><span>Color</span></div>
+                    <div class="subtitle-pill-group" id="sub-color-group">
+                      <button type="button" class="sub-color-dot active" data-sub-color="#ffffff" style="background:#ffffff;" title="White" onclick="updateSubtitleStyle({color:'#ffffff'}, true)"></button>
+                      <button type="button" class="sub-color-dot" data-sub-color="#ffd84d" style="background:#ffd84d;" title="Yellow" onclick="updateSubtitleStyle({color:'#ffd84d'}, true)"></button>
+                      <button type="button" class="sub-color-dot" data-sub-color="#6ee7ff" style="background:#6ee7ff;" title="Cyan" onclick="updateSubtitleStyle({color:'#6ee7ff'}, true)"></button>
+                      <button type="button" class="sub-color-dot" data-sub-color="#7ee787" style="background:#7ee787;" title="Green" onclick="updateSubtitleStyle({color:'#7ee787'}, true)"></button>
+                    </div>
+                  </div>
+                  <div class="subtitle-style-row">
+                    <div class="subtitle-style-label"><span>Background</span></div>
+                    <div class="subtitle-pill-group" id="sub-bg-group">
+                      <button type="button" class="sub-opt-btn active" data-sub-bg="pill" onclick="updateSubtitleStyle({bg:'pill'}, true)">Pill</button>
+                      <button type="button" class="sub-opt-btn" data-sub-bg="solid" onclick="updateSubtitleStyle({bg:'solid'}, true)">Solid</button>
+                      <button type="button" class="sub-opt-btn" data-sub-bg="none" onclick="updateSubtitleStyle({bg:'none'}, true)">Outline</button>
+                    </div>
+                  </div>
+                  <div class="subtitle-style-row">
+                    <div class="subtitle-style-label"><span>Font</span></div>
+                    <div class="subtitle-pill-group" id="sub-font-group">
+                      <button type="button" class="sub-opt-btn active" data-sub-font="sans" onclick="updateSubtitleStyle({font:'sans'}, true)">Sans</button>
+                      <button type="button" class="sub-opt-btn" data-sub-font="mono" onclick="updateSubtitleStyle({font:'mono'}, true)">Mono</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Speed selector -->
+            <button type="button" class="ctrl-btn ctrl-btn-pill" id="btn-speed" title="Playback Speed" onclick="cycleSpeed()">
+              <span id="speed-label">1.0x</span>
+            </button>
+
+            <!-- Loop toggle -->
+            <button type="button" class="ctrl-btn" id="btn-loop" title="Toggle Loop" onclick="toggleLoop()">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+            </button>
+
+            <!-- PiP (Video only) -->
+            <button type="button" class="ctrl-btn" id="btn-pip" title="Picture in Picture" onclick="togglePip()">
+              <svg class="svg-icon" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="11" y="9" width="9" height="6" rx="1"/><path d="m2 17 4 4h12l4-4"/></svg>
+            </button>
+
+            <!-- Fullscreen (Video only) -->
+            <button type="button" class="ctrl-btn" id="btn-fullscreen" title="Fullscreen [F]" onclick="toggleFullscreen()">
+              <svg id="icon-fs-enter" class="svg-icon" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+              <svg id="icon-fs-exit" class="svg-icon" style="display:none;" viewBox="0 0 24 24"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Image Preview Modal -->
+  <div id="image-modal" class="modal-backdrop" onclick="closeImagePreview()">
+    <div class="modal-box image-modal-box" onclick="event.stopPropagation()">
+      <div class="media-header">
+        <div class="media-header-left">
+          <span class="media-badge" style="background: rgba(88, 166, 255, 0.15); color: #58a6ff; border-color: rgba(88, 166, 255, 0.3);">IMAGE</span>
+          <span id="image-title" class="media-title">image.png</span>
+          <span id="image-size" class="media-size-badge">0 MB</span>
+        </div>
+        <div class="media-header-right">
+          <a id="image-download-link" href="#" download="" class="btn-icon-only" title="Download">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+          </a>
+          <button type="button" class="btn-icon-only" title="Close" onclick="closeImagePreview()">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <div style="text-align:center; padding: 12px; background: #000; border-radius: 8px; margin-top: 10px; max-height: 70vh; overflow: auto; display: flex; align-items: center; justify-content: center;">
+        <img id="image-preview-elem" src="" alt="Preview" style="max-width: 100%; max-height: 65vh; border-radius: 4px; object-fit: contain;">
+      </div>
+    </div>
+  </div>
+
+  <script>
+{{uiScript}}  </script>
+
+  <!-- Floating Action Button for Transfer Manager -->
+  <button id="transfer-fab" class="transfer-fab" onclick="toggleSidebarCollapse()" title="Toggle Transfer Manager">
+    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+    <span id="transfer-fab-badge" class="transfer-fab-badge" style="display:none;">0</span>
+  </button>
+
+  <div id="stream-toast" class="stream-toast">Stream URL copied! Paste into VLC or Kodi.</div>
+</body>
+</html>

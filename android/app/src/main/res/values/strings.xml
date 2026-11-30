@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">GoShare</string>
+    <string name="server_title">Server</string>
+    <string name="client_title">Client</string>
+    <string name="notification_channel_name">GoShare Server Service</string>
+    <string name="notification_channel_desc">Shows status while GoShare Server is running in the background</string>
+</resources>

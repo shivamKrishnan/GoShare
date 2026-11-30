@@ -1,0 +1,91 @@
+# ==============================================================================
+# GoShare .gitignore
+# ==============================================================================
+
+# Gradle, CMake/NDKCMake/NDK & Android build caches
+.gradle/
+**/.gradle/
+build/
+**/build/
+.cxx/
+**/.cxx/
+.externalNativeBuild/
+**/.externalNativeBuild/
+captures/
+.gradletasknamecache
+gradle-app.setting
+
+# Android Studio,, IntelliJ IDEA, VS Code & Editors
+.idea/
+**/.idea/
+*.iml
+**/*.iml
+.kotlin/
+**/.kotlin/
+*.ipr
+*.iws
+.vscode/
+*.swp
+*.swo
+*~
+
+# Local configuration, env files & signing secretssigning secrets
+local.properties
+**/local.properties
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+.env
+.env.*
+
+# Android build outputs & binaries
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.dm
+*.hprof
+output-metadata.json
+android/app/release/
+android/app/debug/
+
+# Compiled Go bridge archives (generated via ./build_aar.sh) (sharebridge.aar), ignore legacy ftpbridge artifacts
+android/app/libs/*.aar
+android/app/libs/*.jar
+android/app/libs/ftpbridge*
+
+# Temporary, benchmark, and log files
+*.tmp
+*.log
+benchmark*.tmp
+
+# Local releases archive directory
+Releases/
+
+# Agent, skill, and assistant metadata
+.agents/
+.gemini/
+.claude/
+skills/
+
+# OS specific files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.directory
+
+# Go build, test, coverage, and workspace artifacts
+*.o
+*.so
+*.a
+*.dylib
+*.exe
+*.test
+*.out
+coverage.txt
+go.work
+go.work.sum
