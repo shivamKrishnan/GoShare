@@ -265,6 +265,9 @@ func TestPackageLevelSFTPFunctions(t *testing.T) {
 }
 
 func TestOpenSSHClientHandshake(t *testing.T) {
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("ssh not found, skipping OpenSSH integration test")
+	}
 	tempDir, err := os.MkdirTemp("", "sftp_ssh_test_*")
 	if err != nil {
 		t.Fatalf("failed temp dir: %v", err)
@@ -296,6 +299,9 @@ func TestOpenSSHClientHandshake(t *testing.T) {
 }
 
 func TestAllHostKeyAlgorithmsNegotiation(t *testing.T) {
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("ssh not found, skipping OpenSSH integration test")
+	}
 	tempDir, err := os.MkdirTemp("", "sftp_algo_test_*")
 	if err != nil {
 		t.Fatalf("failed temp dir: %v", err)
@@ -411,6 +417,9 @@ func TestSFTPServerRootPathListingAndSandbox(t *testing.T) {
 }
 
 func TestLibsshCurlSFTP(t *testing.T) {
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("curl not found, skipping curl SFTP integration test")
+	}
 	tempDir, err := os.MkdirTemp("", "sftp_curl_test_*")
 	if err != nil {
 		t.Fatalf("failed to create temp dir: %v", err)
@@ -454,6 +463,12 @@ func TestLibsshCurlSFTP(t *testing.T) {
 }
 
 func TestKodiLibsshDirectFlow(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not found, skipping Kodi libssh integration test")
+	}
+	if err := exec.Command("python3", "-c", `import ctypes; ctypes.CDLL("libssh.so.4")`).Run(); err != nil {
+		t.Skipf("libssh.so.4 not available (%v), skipping Kodi libssh integration test", err)
+	}
 	tempDir, err := os.MkdirTemp("", "sftp_kodi_test_*")
 	if err != nil {
 		t.Fatalf("failed to create temp dir: %v", err)

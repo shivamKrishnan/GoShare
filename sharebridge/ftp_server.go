@@ -477,9 +477,15 @@ func (sc *ServerController) StartAdvanced(
 	}
 
 	// Start server event loop in background goroutine
-	go func() {
-		serveErr := server.Serve()
+	go func(expectedServer *ftpserver.FtpServer) {
+		serveErr := expectedServer.Serve()
 		sc.mu.Lock()
+		// Only reset state if this goroutine still owns the active server instance
+		// (prevents an exiting Stop() goroutine from clobbering a rapid Start()).
+		if sc.server != expectedServer {
+			sc.mu.Unlock()
+			return
+		}
 		sc.isRunning = false
 		sc.server = nil
 		sc.clientsMu.Lock()
@@ -501,7 +507,7 @@ func (sc *ServerController) StartAdvanced(
 				activeListener.OnStatusChanged(false, "Server stopped gracefully")
 			}
 		}
-	}()
+	}(server)
 
 	return nil
 }

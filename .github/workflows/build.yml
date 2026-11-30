@@ -21,6 +21,9 @@ jobs:
           go-version-file: sharebridge/go.mod
           cache-dependency-path: sharebridge/go.sum
 
+      - name: Install native test dependencies (libssh)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libssh-4
+
       - name: Run go vet and go test
         working-directory: sharebridge
         run: |
