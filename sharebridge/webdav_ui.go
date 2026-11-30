@@ -40,13 +40,15 @@ type fileItem struct {
 
 // breadcrumb represents a segment in the breadcrumb navigation.
 type breadcrumb struct {
-	Name string `json:"name"`
-	URL  string `json:"url"`
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	IsCurrent bool   `json:"isCurrent"`
 }
 
 // pageData contains the data passed to the directory explorer template.
 type pageData struct {
 	CurrentPath    string       `json:"currentPath"`
+	CurrentURL     string       `json:"currentUrl"`
 	Breadcrumbs    []breadcrumb `json:"breadcrumbs"`
 	ParentURL      string       `json:"parentUrl"`
 	HasParent      bool         `json:"hasParent"`
@@ -100,14 +102,21 @@ func getIconType(name string, isDir bool) string {
 }
 
 // buildBreadcrumbs splits the current URL path into clickable segments.
+func escapeURLPath(p string) string {
+	if p == "" {
+		return "/"
+	}
+	return (&url.URL{Path: p}).EscapedPath()
+}
+
 func buildBreadcrumbs(urlPath string) []breadcrumb {
 	clean := path.Clean("/" + urlPath)
 	if clean == "/" {
-		return []breadcrumb{{Name: "~", URL: "/"}}
+		return []breadcrumb{{Name: "~", URL: "/", IsCurrent: true}}
 	}
 
 	parts := strings.Split(strings.Trim(clean, "/"), "/")
-	crumbs := []breadcrumb{{Name: "~", URL: "/"}}
+	crumbs := []breadcrumb{{Name: "~", URL: "/", IsCurrent: false}}
 
 	accum := ""
 	for _, part := range parts {
@@ -116,9 +125,13 @@ func buildBreadcrumbs(urlPath string) []breadcrumb {
 		}
 		accum += "/" + part
 		crumbs = append(crumbs, breadcrumb{
-			Name: part,
-			URL:  accum + "/",
+			Name:      part,
+			URL:       escapeURLPath(accum + "/"),
+			IsCurrent: false,
 		})
+	}
+	if len(crumbs) > 0 {
+		crumbs[len(crumbs)-1].IsCurrent = true
 	}
 	return crumbs
 }
@@ -159,12 +172,13 @@ func renderDirectoryUI(w http.ResponseWriter, r *http.Request, fs webdav.FileSys
 		if strings.HasSuffix(name, ".goshare.part") {
 			continue
 		}
-		itemURL := path.Join(urlPath, name)
+		itemRawPath := path.Join(urlPath, name)
 		if fi.IsDir() {
-			itemURL += "/"
+			itemRawPath += "/"
 		} else {
 			totalBytes += fi.Size()
 		}
+		itemURL := escapeURLPath(itemRawPath)
 
 		sizeStr := "-"
 		if !fi.IsDir() {
@@ -190,14 +204,20 @@ func renderDirectoryUI(w http.ResponseWriter, r *http.Request, fs webdav.FileSys
 	hasParent := cleanPath != "/"
 	parentURL := ""
 	if hasParent {
-		parentURL = path.Dir(urlPath)
-		if !strings.HasSuffix(parentURL, "/") {
-			parentURL += "/"
+		parentRaw := path.Dir(urlPath)
+		if !strings.HasSuffix(parentRaw, "/") {
+			parentRaw += "/"
 		}
+		parentURL = escapeURLPath(parentRaw)
 	}
 
+	currentURLRaw := urlPath
+	if !strings.HasSuffix(currentURLRaw, "/") {
+		currentURLRaw += "/"
+	}
 	data := pageData{
 		CurrentPath: urlPath,
+		CurrentURL:  escapeURLPath(currentURLRaw),
 		Breadcrumbs: buildBreadcrumbs(urlPath),
 		ParentURL:   parentURL,
 		HasParent:   hasParent,
@@ -338,7 +358,7 @@ func handleFolderFilesList(w http.ResponseWriter, r *http.Request, fs webdav.Fil
 				fileList = append(fileList, FlatFileInfo{
 					Name: entryName,
 					Path: relPath,
-					URL:  subPath,
+					URL:  escapeURLPath(subPath),
 					Size: entry.Size(),
 				})
 			}
@@ -355,6 +375,194 @@ func handleFolderFilesList(w http.ResponseWriter, r *http.Request, fs webdav.Fil
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(fileList)
+}
+
+func sanitizeSelectedItemName(raw string) (string, bool) {
+	name := strings.TrimSpace(raw)
+	if name == "" || name == "." || name == ".." || strings.Contains(name, "/") || strings.Contains(name, "\\") || strings.HasSuffix(name, uploadPartSuffix) {
+		return "", false
+	}
+	return name, true
+}
+
+func parseSelectedItems(r *http.Request) []string {
+	var rawList []string
+	ct := strings.ToLower(r.Header.Get("Content-Type"))
+	if strings.Contains(ct, "application/json") && r.Body != nil {
+		var payload struct {
+			Items   []string `json:"items"`
+			Targets []string `json:"targets"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&payload); err == nil {
+			rawList = append(rawList, payload.Items...)
+			rawList = append(rawList, payload.Targets...)
+		}
+	} else if r.Method == http.MethodPost {
+		_ = r.ParseForm()
+		rawList = append(rawList, r.PostForm["item"]...)
+		rawList = append(rawList, r.PostForm["items"]...)
+		rawList = append(rawList, r.PostForm["target"]...)
+		rawList = append(rawList, r.PostForm["targets"]...)
+	}
+
+	q := r.URL.Query()
+	rawList = append(rawList, q["item"]...)
+	rawList = append(rawList, q["items"]...)
+	rawList = append(rawList, q["target"]...)
+	rawList = append(rawList, q["targets"]...)
+
+	seen := make(map[string]struct{}, len(rawList))
+	var out []string
+	for _, raw := range rawList {
+		name, ok := sanitizeSelectedItemName(raw)
+		if !ok {
+			continue
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+	return out
+}
+
+// handleSelectedZipDownload streams a single ZIP archive containing multiple selected files and folders.
+func handleSelectedZipDownload(w http.ResponseWriter, r *http.Request, fs webdav.FileSystem, reqPath string) {
+	ctx := r.Context()
+	cleanPath := path.Clean("/" + reqPath)
+	selected := parseSelectedItems(r)
+	if len(selected) == 0 {
+		http.Error(w, "No valid items selected", http.StatusBadRequest)
+		return
+	}
+
+	type selectedEntry struct {
+		name     string
+		fullPath string
+		info     os.FileInfo
+	}
+	var validEntries []selectedEntry
+	for _, name := range selected {
+		fullPath := path.Join(cleanPath, name)
+		fi, err := fs.Stat(ctx, fullPath)
+		if err != nil {
+			continue
+		}
+		validEntries = append(validEntries, selectedEntry{
+			name:     name,
+			fullPath: fullPath,
+			info:     fi,
+		})
+	}
+	if len(validEntries) == 0 {
+		http.Error(w, "None of the selected items exist", http.StatusNotFound)
+		return
+	}
+
+	baseName := path.Base(cleanPath)
+	if baseName == "/" || baseName == "." || baseName == "" {
+		baseName = "GoShare"
+	}
+	zipFileName := baseName + "-selected.zip"
+
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", zipFileName))
+	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+
+	zipWriter := zip.NewWriter(w)
+	defer zipWriter.Close()
+
+	start := time.Now()
+	defaultWebdavServer.logEvent(fmt.Sprintf("▶️ [WebDAV] Multi-item ZIP download started (%d items from %q)", len(validEntries), cleanPath))
+
+	var totalBytes int64
+	var walkZip func(currentPath, relPrefix string) error
+	walkZip = func(currentPath, relPrefix string) error {
+		f, err := fs.OpenFile(ctx, currentPath, os.O_RDONLY, 0)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+
+		entries, err := f.Readdir(0)
+		if err != nil {
+			return err
+		}
+
+		for _, entry := range entries {
+			entryName := entry.Name()
+			if strings.HasSuffix(entryName, uploadPartSuffix) {
+				continue
+			}
+			subPath := path.Join(currentPath, entryName)
+			relPath := path.Join(relPrefix, entryName)
+			if entry.IsDir() {
+				dirHeader := &zip.FileHeader{
+					Name:     relPath + "/",
+					Modified: entry.ModTime(),
+				}
+				_, _ = zipWriter.CreateHeader(dirHeader)
+				if err := walkZip(subPath, relPath); err != nil {
+					return err
+				}
+			} else {
+				fileHeader := &zip.FileHeader{
+					Name:     relPath,
+					Method:   zip.Deflate,
+					Modified: entry.ModTime(),
+				}
+				wz, err := zipWriter.CreateHeader(fileHeader)
+				if err != nil {
+					return err
+				}
+				src, err := fs.OpenFile(ctx, subPath, os.O_RDONLY, 0)
+				if err != nil {
+					continue
+				}
+				n, _ := io.Copy(wz, src)
+				_ = src.Close()
+				totalBytes += n
+			}
+		}
+		return nil
+	}
+
+	for _, item := range validEntries {
+		if item.info.IsDir() {
+			dirHeader := &zip.FileHeader{
+				Name:     item.name + "/",
+				Modified: item.info.ModTime(),
+			}
+			_, _ = zipWriter.CreateHeader(dirHeader)
+			_ = walkZip(item.fullPath, item.name)
+		} else {
+			fileHeader := &zip.FileHeader{
+				Name:     item.name,
+				Method:   zip.Deflate,
+				Modified: item.info.ModTime(),
+			}
+			wz, err := zipWriter.CreateHeader(fileHeader)
+			if err != nil {
+				continue
+			}
+			src, err := fs.OpenFile(ctx, item.fullPath, os.O_RDONLY, 0)
+			if err != nil {
+				continue
+			}
+			n, _ := io.Copy(wz, src)
+			_ = src.Close()
+			totalBytes += n
+		}
+	}
+
+	_ = zipWriter.Flush()
+	elapsed := time.Since(start).Seconds()
+	speedMB := 0.0
+	if elapsed > 0.05 && totalBytes > 0 {
+		speedMB = (float64(totalBytes) / (1024.0 * 1024.0)) / elapsed
+	}
+	defaultWebdavServer.logEvent(fmt.Sprintf("✅ [WebDAV] Multi-item ZIP download completed (%d items) in %.2fs (%.2f MB/s, %d bytes)", len(validEntries), elapsed, speedMB, totalBytes))
 }
 
 // handleZipDownload streams an on-the-fly ZIP archive of the entire folder tree.
@@ -505,6 +713,10 @@ func handleWebActions(w http.ResponseWriter, r *http.Request, fs webdav.FileSyst
 	}
 
 	switch action {
+	case "zip_selected":
+		handleSelectedZipDownload(w, r, fs, cleanPath)
+		return
+
 	case "upload":
 		mr, err := r.MultipartReader()
 		if err != nil {
@@ -840,6 +1052,52 @@ func handleWebActions(w http.ResponseWriter, r *http.Request, fs webdav.FileSyst
 		}
 
 		redirectBack(w, r)
+		return
+
+	case "delete_batch":
+		targets := parseSelectedItems(r)
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		if len(targets) == 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"status":"error","message":"No valid delete targets"}`))
+			return
+		}
+
+		deleted := 0
+		var failedMsgs []string
+		for _, targetName := range targets {
+			targetPath := path.Join(cleanPath, targetName)
+			if targetPath == "/" {
+				failedMsgs = append(failedMsgs, fmt.Sprintf("%s: cannot delete root directory", targetName))
+				continue
+			}
+			if err := fs.RemoveAll(ctx, targetPath); err != nil {
+				defaultWebdavServer.logEvent(fmt.Sprintf("❌ [WebDAV] Batch delete %q failed: %v", targetPath, err))
+				failedMsgs = append(failedMsgs, fmt.Sprintf("%s: %v", targetName, err))
+				continue
+			}
+			defaultWebdavServer.logEvent(fmt.Sprintf("🗑️ [WebDAV] Deleted %q (Web UI batch)", targetPath))
+			deleted++
+		}
+
+		if deleted == 0 && len(failedMsgs) > 0 {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status":  "error",
+				"deleted": 0,
+				"failed":  len(failedMsgs),
+				"message": strings.Join(failedMsgs, "; "),
+			})
+			return
+		}
+
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status":  "ok",
+			"deleted": deleted,
+			"failed":  len(failedMsgs),
+			"errors":  failedMsgs,
+		})
 		return
 
 	default:

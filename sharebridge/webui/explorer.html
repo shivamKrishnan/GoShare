@@ -19,7 +19,7 @@
   </div>
   {{end}}
 
-  <div class="app-layout">
+  <div id="app-layout" class="app-layout" data-readonly="{{if .ReadOnly}}1{{else}}0{{end}}">
     <div class="main-content">
     <!-- Header -->
     <header class="header">
@@ -56,7 +56,7 @@
         {{if gt $i 0}}
           <span class="breadcrumb-separator">/</span>
         {{end}}
-        {{if eq $crumb.URL $.CurrentPath}}
+        {{if $crumb.IsCurrent}}
           <span class="breadcrumb-current">{{$crumb.Name}}</span>
         {{else}}
           <a class="breadcrumb-link" href="{{$crumb.URL}}" onclick="navigateFolder(this.getAttribute('href'), event)">{{$crumb.Name}}</a>
@@ -103,7 +103,7 @@
               <svg viewBox="0 0 24 24"><path d="M21 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v3m18 0v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8m18 0H3m7 4h4"/></svg>
               Download as ZIP
             </div>
-            <div id="current-folder-one-by-one" class="folder-menu-item" onclick="downloadFolderFilesOneByOne('{{.CurrentPath}}')">
+            <div id="current-folder-one-by-one" class="folder-menu-item" data-folder-url="{{if .CurrentURL}}{{.CurrentURL}}{{else}}{{.CurrentPath}}{{end}}" onclick="downloadCurrentFolderOneByOne(this)">
               <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
               Download Files (One-by-One)
             </div>
@@ -127,11 +127,41 @@
       </div>
     </div>
 
+    <!-- Contextual Multi-Select Action Bar -->
+    <div id="selection-bar" class="selection-bar" aria-live="polite">
+      <div class="selection-bar-info">
+        <span id="selection-count-badge" class="selection-count-badge">0 selected</span>
+        <span id="selection-size-info" class="selection-size-info"></span>
+      </div>
+      <div class="selection-bar-actions">
+        <button type="button" class="btn btn-primary btn-sm" onclick="downloadSelectedAsZip()">
+          <svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v3m18 0v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8m18 0H3m7 4h4"/></svg>
+          Download ZIP
+        </button>
+        <button type="button" class="btn btn-sm" onclick="downloadSelectedItems()">
+          <svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+          Download Files
+        </button>
+        {{if not .ReadOnly}}
+        <button type="button" class="btn btn-danger btn-sm" onclick="deleteSelectedItems()">
+          <svg class="svg-icon" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></svg>
+          Delete Selected
+        </button>
+        {{end}}
+        <button type="button" class="btn-icon-only" title="Clear Selection [Esc]" onclick="clearSelection()">
+          <svg class="svg-icon" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+    </div>
+
     <!-- File Explorer Table -->
     <div class="table-card">
       <table class="file-table">
         <thead>
           <tr>
+            <th class="col-select">
+              <input type="checkbox" id="select-all-checkbox" class="select-checkbox" title="Select all visible items" aria-label="Select all visible items" onchange="toggleSelectAll(this)">
+            </th>
             <th class="col-name sortable" onclick="sortTable('name')" title="Sort by Name">
               <span>Name</span>
               <span class="sort-indicator" id="sort-name-indicator"></span>
@@ -150,6 +180,7 @@
         <tbody id="file-table-body">
           {{if .HasParent}}
           <tr class="parent-row" data-name="..">
+            <td class="col-select"></td>
             <td class="col-name">
               <div class="file-name-cell">
                 <svg class="file-icon icon-folder" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
@@ -163,7 +194,10 @@
           {{end}}
 
           {{range .Items}}
-          <tr class="file-row" data-name="{{.Name}}" data-size="{{.SizeBytes}}" data-time="{{.ModTimeUnix}}" data-isdir="{{if .IsDir}}1{{else}}0{{end}}" data-type="{{.IconType}}">
+          <tr class="file-row" data-name="{{.Name}}" data-url="{{.URL}}" data-size="{{.SizeBytes}}" data-time="{{.ModTimeUnix}}" data-isdir="{{if .IsDir}}1{{else}}0{{end}}" data-type="{{.IconType}}">
+            <td class="col-select">
+              <input type="checkbox" class="select-checkbox row-select-checkbox" aria-label="Select {{.Name}}" onclick="handleRowCheckboxClick(this, event)">
+            </td>
             <td class="col-name">
               <div class="file-name-cell">
                 {{if .IsDir}}
@@ -210,24 +244,24 @@
                   </button>
                   <div class="folder-menu row-folder-menu" onclick="event.stopPropagation()">
                     <div class="folder-menu-header">{{.Name}}</div>
-                    <div class="folder-menu-item" onclick="downloadFileWithProgress('{{.URL}}?action=zip', '{{.Name}}.zip')">
+                    <div class="folder-menu-item" onclick="downloadRowZip(this)">
                       <svg viewBox="0 0 24 24"><path d="M21 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v3m18 0v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8m18 0H3m7 4h4"/></svg>
                       Download as ZIP
                     </div>
-                    <div class="folder-menu-item" onclick="downloadFolderFilesOneByOne('{{.URL}}')">
+                    <div class="folder-menu-item" onclick="downloadRowFolderOneByOne(this)">
                       <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
                       Download Files (One-by-One)
                     </div>
                   </div>
                 </div>
                 {{else}}
-                <button type="button" class="btn-icon-only" title="Download file" onclick="downloadFileWithProgress('{{.URL}}?download=1', '{{.Name}}')">
+                <button type="button" class="btn-icon-only" title="Download file" onclick="downloadRowFile(this)">
                   <svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
                 </button>
                 {{end}}
 
                 {{if not $.ReadOnly}}
-                <button type="button" class="btn-icon-only btn-icon-danger" title="Delete" onclick="deleteItem('{{.Name}}', event)">
+                <button type="button" class="btn-icon-only btn-icon-danger" title="Delete" onclick="deleteRowItem(this, event)">
                   <svg class="svg-icon" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></svg>
                 </button>
                 {{end}}
@@ -238,7 +272,7 @@
 
           {{if and (not .Items) (not .HasParent)}}
           <tr>
-            <td colspan="4">
+            <td colspan="5">
               <div class="empty-state">
                 <svg class="svg-icon" style="width:36px; height:36px; stroke: var(--text-dim);" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
                 <p>This directory is empty.</p>
@@ -322,6 +356,7 @@
       </div>
       <div id="progress-text" style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">0%</div>
       <div class="modal-actions" style="justify-content: center;">
+        <button type="button" class="btn btn-danger" onclick="cancelCurrentUploadBatch()">Cancel</button>
         <button type="button" class="btn" onclick="hideProgressModal()">Run in Background</button>
       </div>
     </div>

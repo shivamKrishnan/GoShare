@@ -1,8 +1,10 @@
 package sharebridge
 
 import (
+	"archive/zip"
 	"bytes"
 	"crypto/tls"
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -769,5 +771,279 @@ func TestWebdavFolderZipAndFileList(t *testing.T) {
 	ajaxStr := string(ajaxBytes)
 	if !strings.Contains(ajaxStr, "photo1.jpg") || !strings.Contains(ajaxStr, "breadcrumbs") {
 		t.Fatalf("Expected pageData JSON with items and breadcrumbs, got %s", ajaxStr)
+	}
+}
+
+func TestWebdavMultiSelectZipAndBatchDelete(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "webdav_multiselect_test_*")
+	if err != nil {
+		t.Fatalf("Failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	if err := os.MkdirAll(filepath.Join(tempDir, "folderA", "deep"), 0755); err != nil {
+		t.Fatalf("Failed to create folderA tree: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(tempDir, "folderB"), 0755); err != nil {
+		t.Fatalf("Failed to create folderB: %v", err)
+	}
+	_ = os.WriteFile(filepath.Join(tempDir, "doc1.txt"), []byte("Alpha content"), 0644)
+	_ = os.WriteFile(filepath.Join(tempDir, "doc2.txt"), []byte("Beta content"), 0644)
+	_ = os.WriteFile(filepath.Join(tempDir, "ignore.goshare.part"), []byte("incomplete"), 0644)
+	_ = os.WriteFile(filepath.Join(tempDir, "folderA", "nested.txt"), []byte("Nested inside folderA"), 0644)
+	_ = os.WriteFile(filepath.Join(tempDir, "folderA", "deep", "leaf.txt"), []byte("Deep leaf"), 0644)
+	_ = os.WriteFile(filepath.Join(tempDir, "folderA", "partial.goshare.part"), []byte("incomplete nested"), 0644)
+	_ = os.WriteFile(filepath.Join(tempDir, "folderB", "stay.txt"), []byte("Should remain"), 0644)
+
+	client := &http.Client{Timeout: 3 * time.Second}
+
+	// Phase 1: Read-Only server verifies zip_selected is permitted while delete_batch is forbidden
+	roPort := 18094
+	if err := StartWebDAVServer(tempDir, roPort, "", "", true); err != nil {
+		t.Fatalf("StartWebDAVServer (RO) failed: %v", err)
+	}
+	time.Sleep(50 * time.Millisecond)
+
+	// POST ?action=zip_selected with JSON items + traversal attempt
+	zipPayload := `{"items":["doc1.txt","folderA","../secret","ignore.goshare.part"]}`
+	zipReq, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/?action=zip_selected", roPort), strings.NewReader(zipPayload))
+	zipReq.Header.Set("Content-Type", "application/json")
+	zipResp, err := client.Do(zipReq)
+	if err != nil {
+		StopWebDAVServer()
+		t.Fatalf("POST zip_selected failed: %v", err)
+	}
+	zipBytes, _ := io.ReadAll(zipResp.Body)
+	zipResp.Body.Close()
+	if zipResp.StatusCode != http.StatusOK {
+		StopWebDAVServer()
+		t.Fatalf("Expected 200 OK for zip_selected in Read-Only mode, got %d (%s)", zipResp.StatusCode, string(zipBytes))
+	}
+
+	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	if err != nil {
+		StopWebDAVServer()
+		t.Fatalf("Invalid ZIP returned by zip_selected: %v", err)
+	}
+	zipContents := make(map[string]string)
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			StopWebDAVServer()
+			t.Fatalf("Failed opening ZIP entry %s: %v", f.Name, err)
+		}
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		zipContents[f.Name] = string(b)
+	}
+
+	if zipContents["doc1.txt"] != "Alpha content" {
+		StopWebDAVServer()
+		t.Fatalf("Expected doc1.txt in ZIP, got entries: %v", zipContents)
+	}
+	if zipContents["folderA/nested.txt"] != "Nested inside folderA" {
+		StopWebDAVServer()
+		t.Fatalf("Expected folderA/nested.txt in ZIP, got entries: %v", zipContents)
+	}
+	if zipContents["folderA/deep/leaf.txt"] != "Deep leaf" {
+		StopWebDAVServer()
+		t.Fatalf("Expected folderA/deep/leaf.txt in ZIP, got entries: %v", zipContents)
+	}
+	for name := range zipContents {
+		if strings.HasSuffix(name, ".goshare.part") || strings.Contains(name, "doc2.txt") || strings.Contains(name, "stay.txt") || strings.Contains(name, "..") {
+			StopWebDAVServer()
+			t.Fatalf("Unexpected entry in ZIP archive: %q", name)
+		}
+	}
+
+	// Traversal-only selection must be rejected with 400 Bad Request
+	badZipReq, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/?action=zip_selected", roPort), strings.NewReader(`{"items":["../etc/passwd","foo/bar"]}`))
+	badZipReq.Header.Set("Content-Type", "application/json")
+	badZipResp, err := client.Do(badZipReq)
+	if err != nil {
+		StopWebDAVServer()
+		t.Fatalf("Traversal zip_selected request error: %v", err)
+	}
+	badZipResp.Body.Close()
+	if badZipResp.StatusCode != http.StatusBadRequest {
+		StopWebDAVServer()
+		t.Fatalf("Expected 400 Bad Request for invalid selection, got %d", badZipResp.StatusCode)
+	}
+
+	// delete_batch must return 403 Forbidden in Read-Only mode
+	roDelReq, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/?action=delete_batch", roPort), strings.NewReader(`{"targets":["doc1.txt"]}`))
+	roDelReq.Header.Set("Content-Type", "application/json")
+	roDelResp, err := client.Do(roDelReq)
+	if err != nil {
+		StopWebDAVServer()
+		t.Fatalf("RO delete_batch request failed: %v", err)
+	}
+	roDelResp.Body.Close()
+	if roDelResp.StatusCode != http.StatusForbidden {
+		StopWebDAVServer()
+		t.Fatalf("Expected 403 Forbidden for delete_batch in Read-Only mode, got %d", roDelResp.StatusCode)
+	}
+	_ = StopWebDAVServer()
+
+	// Phase 2: Read/Write server verifies HTML elements, GET zip_selected, and delete_batch
+	rwPort := 18095
+	if err := StartWebDAVServer(tempDir, rwPort, "", "", false); err != nil {
+		t.Fatalf("StartWebDAVServer (RW) failed: %v", err)
+	}
+	defer StopWebDAVServer()
+	time.Sleep(50 * time.Millisecond)
+
+	uiResp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/", rwPort))
+	if err != nil {
+		t.Fatalf("Failed GET UI: %v", err)
+	}
+	uiBodyBytes, _ := io.ReadAll(uiResp.Body)
+	uiResp.Body.Close()
+	uiStr := string(uiBodyBytes)
+	for _, needle := range []string{`id="selection-bar"`, `id="select-all-checkbox"`, `row-select-checkbox`, `cancelCurrentUploadBatch`} {
+		if !strings.Contains(uiStr, needle) {
+			t.Fatalf("Expected UI HTML to contain %q", needle)
+		}
+	}
+
+	// GET ?action=zip_selected&item=doc1.txt&item=doc2.txt
+	getZipResp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/?action=zip_selected&item=doc1.txt&item=doc2.txt", rwPort))
+	if err != nil {
+		t.Fatalf("GET zip_selected failed: %v", err)
+	}
+	getZipBytes, _ := io.ReadAll(getZipResp.Body)
+	getZipResp.Body.Close()
+	if getZipResp.StatusCode != http.StatusOK {
+		t.Fatalf("Expected 200 OK from GET zip_selected, got %d", getZipResp.StatusCode)
+	}
+	gzr, err := zip.NewReader(bytes.NewReader(getZipBytes), int64(len(getZipBytes)))
+	if err != nil || len(gzr.File) != 2 {
+		t.Fatalf("Expected 2 files in GET zip_selected archive, got err=%v count=%d", err, len(getZipBytes))
+	}
+
+	// POST ?action=delete_batch
+	delReq, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/?action=delete_batch", rwPort), strings.NewReader(`{"targets":["doc1.txt","folderA","../outside"]}`))
+	delReq.Header.Set("Content-Type", "application/json")
+	delReq.Header.Set("X-Requested-With", "XMLHttpRequest")
+	delResp, err := client.Do(delReq)
+	if err != nil {
+		t.Fatalf("POST delete_batch failed: %v", err)
+	}
+	delBody, _ := io.ReadAll(delResp.Body)
+	delResp.Body.Close()
+	if delResp.StatusCode != http.StatusOK {
+		t.Fatalf("Expected 200 OK from delete_batch, got %d (%s)", delResp.StatusCode, string(delBody))
+	}
+	var delResult struct {
+		Status  string `json:"status"`
+		Deleted int    `json:"deleted"`
+	}
+	if err := json.Unmarshal(delBody, &delResult); err != nil {
+		t.Fatalf("Invalid JSON from delete_batch: %v (%s)", err, string(delBody))
+	}
+	if delResult.Status != "ok" || delResult.Deleted != 2 {
+		t.Fatalf("Expected deleted=2, got status=%s deleted=%d", delResult.Status, delResult.Deleted)
+	}
+
+	if _, err := os.Stat(filepath.Join(tempDir, "doc1.txt")); !os.IsNotExist(err) {
+		t.Fatalf("Expected doc1.txt to be deleted")
+	}
+	if _, err := os.Stat(filepath.Join(tempDir, "folderA")); !os.IsNotExist(err) {
+		t.Fatalf("Expected folderA to be deleted")
+	}
+	if _, err := os.Stat(filepath.Join(tempDir, "doc2.txt")); err != nil {
+		t.Fatalf("Expected doc2.txt to remain on disk: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tempDir, "folderB", "stay.txt")); err != nil {
+		t.Fatalf("Expected folderB/stay.txt to remain on disk: %v", err)
+	}
+}
+
+func TestWebdavSpecialCharactersInFilenamesAndURLs(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "webdav_special_chars_*")
+	if err != nil {
+		t.Fatalf("Failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	folderName := "The Longest Day In Chang'an"
+	folderPath := filepath.Join(tempDir, folderName)
+	if err := os.MkdirAll(folderPath, 0755); err != nil {
+		t.Fatalf("Failed to create folder: %v", err)
+	}
+	fileName1 := "The.Longest.Day.In.Chang'an.S01E01.720p.WEB-HD.mkv"
+	fileName2 := "episode #2 & trailer.txt"
+	if err := os.WriteFile(filepath.Join(folderPath, fileName1), []byte("mkv-bytes"), 0644); err != nil {
+		t.Fatalf("Failed to write file1: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(folderPath, fileName2), []byte("txt-bytes"), 0644); err != nil {
+		t.Fatalf("Failed to write file2: %v", err)
+	}
+
+	port := 18096
+	if err := StartWebDAVServer(tempDir, port, "", "", false); err != nil {
+		t.Fatalf("StartWebDAVServer failed: %v", err)
+	}
+	defer StopWebDAVServer()
+	time.Sleep(50 * time.Millisecond)
+
+	client := &http.Client{Timeout: 3 * time.Second}
+
+	// 1. AJAX directory JSON should return properly escaped item URLs
+	ajaxURL := fmt.Sprintf("http://127.0.0.1:%d/The%%20Longest%%20Day%%20In%%20Chang%%27an/?ajax=1", port)
+	resp, err := client.Get(ajaxURL)
+	if err != nil {
+		t.Fatalf("GET ajax failed: %v", err)
+	}
+	ajaxBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("Expected 200 OK for ajax dir, got %d", resp.StatusCode)
+	}
+
+	var pd struct {
+		CurrentPath string `json:"currentPath"`
+		CurrentURL  string `json:"currentUrl"`
+		Items       []struct {
+			Name string `json:"name"`
+			URL  string `json:"url"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(ajaxBody, &pd); err != nil {
+		t.Fatalf("Invalid ajax JSON: %v (%s)", err, string(ajaxBody))
+	}
+	if len(pd.Items) != 2 {
+		t.Fatalf("Expected 2 items in folder, got %d", len(pd.Items))
+	}
+
+	// 2. Download each returned item URL with ?download=1 (including apostrophe and #)
+	for _, item := range pd.Items {
+		dlResp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d%s?download=1", port, item.URL))
+		if err != nil {
+			t.Fatalf("Download %q (%q) failed: %v", item.Name, item.URL, err)
+		}
+		dlBytes, _ := io.ReadAll(dlResp.Body)
+		dlResp.Body.Close()
+		if dlResp.StatusCode != http.StatusOK {
+			t.Fatalf("Expected 200 OK downloading %q (%q), got %d", item.Name, item.URL, dlResp.StatusCode)
+		}
+		if item.Name == fileName1 && string(dlBytes) != "mkv-bytes" {
+			t.Fatalf("Unexpected bytes for %q: %q", item.Name, string(dlBytes))
+		}
+		if item.Name == fileName2 && string(dlBytes) != "txt-bytes" {
+			t.Fatalf("Unexpected bytes for %q: %q", item.Name, string(dlBytes))
+		}
+	}
+
+	// 3. Verify SSR HTML contains safe downloadRowFile(this)
+	ssrResp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d%s", port, pd.CurrentURL))
+	if err != nil {
+		t.Fatalf("SSR GET failed: %v", err)
+	}
+	ssrBytes, _ := io.ReadAll(ssrResp.Body)
+	ssrResp.Body.Close()
+	ssrHTML := string(ssrBytes)
+	if !strings.Contains(ssrHTML, `onclick="downloadRowFile(this)"`) {
+		t.Fatalf("Expected safe downloadRowFile(this) handler in SSR HTML")
 	}
 }

@@ -307,6 +307,12 @@ func (s *WebdavServer) StartAdvanced(rootDir string, port int, username, passwor
 			}
 		}
 
+		// 0. Read-safe multi-item ZIP download (allowed on both GET and POST even in Read-Only mode)
+		if (r.Method == http.MethodGet || r.Method == http.MethodPost) && r.URL.Query().Get("action") == "zip_selected" {
+			handleSelectedZipDownload(w, r, fs, cleanPath)
+			return
+		}
+
 		// 1. Read-Only Protection
 		if s.readOnly {
 			switch r.Method {
@@ -330,6 +336,7 @@ func (s *WebdavServer) StartAdvanced(rootDir string, port int, username, passwor
 			contentType := r.Header.Get("Content-Type")
 			if strings.HasPrefix(contentType, "multipart/form-data") ||
 				strings.HasPrefix(contentType, "application/x-www-form-urlencoded") ||
+				strings.HasPrefix(contentType, "application/json") ||
 				r.URL.Query().Get("action") != "" {
 				handleWebActions(w, r, fs, cleanPath)
 				return

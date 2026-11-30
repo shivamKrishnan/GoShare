@@ -228,27 +228,58 @@ body {
   .search-input {
     width: 100% !important;
   }
+  .selection-bar {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .selection-bar-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
   .table-card {
     border-radius: 6px;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
   }
+  .file-table {
+    table-layout: fixed;
+    width: 100%;
+  }
   .file-table th, .file-table td {
-    padding: 8px 10px;
+    padding: 8px 6px;
+  }
+  .col-select {
+    width: 32px !important;
+    padding-left: 8px !important;
+    padding-right: 4px !important;
   }
   .col-name {
-    min-width: 160px;
+    min-width: 0;
+    width: auto;
+  }
+  .file-name-cell {
+    gap: 6px;
+    min-width: 0;
+  }
+  .file-link {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    word-break: normal;
+  }
+  .media-stream-badge {
+    display: none;
   }
   /* Hide date column on mobile to give room to filenames and action buttons */
   .col-date {
     display: none;
   }
   .col-size {
-    width: 75px;
+    width: 64px;
     font-size: 11px;
   }
   .col-actions {
-    width: 80px;
+    width: 96px;
   }
   .btn-icon-only {
     padding: 7px;
@@ -396,6 +427,21 @@ body {
   background-color: var(--accent-hover);
   border-color: var(--accent-hover);
 }
+.btn-sm {
+  padding: 5px 10px;
+  font-size: 11px;
+  gap: 5px;
+}
+.btn-danger {
+  background-color: var(--danger-bg);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.btn-danger:hover {
+  background-color: var(--danger);
+  border-color: var(--danger);
+  color: #ffffff;
+}
 .btn-icon-only {
   padding: 6px;
   color: var(--text-muted);
@@ -459,6 +505,49 @@ body {
   width: 260px;
 }
 
+/* Contextual Multi-Select Action Bar */
+.selection-bar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 8px 14px;
+  background: var(--card-bg);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+.selection-bar.show {
+  display: flex;
+}
+.selection-bar-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.selection-count-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-dim);
+  border: 1px solid rgba(35, 134, 54, 0.35);
+  padding: 2px 9px;
+  border-radius: 9999px;
+}
+.selection-size-info {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.selection-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 /* File Table */
 .table-card {
   background-color: var(--card-bg);
@@ -506,8 +595,27 @@ body {
 .file-row:hover {
   background-color: var(--row-hover);
 }
+.file-row.selected {
+  background-color: var(--accent-dim);
+}
+.file-row.selected:hover {
+  background-color: var(--accent-dim);
+}
 .parent-row td {
   background-color: rgba(255, 255, 255, 0.01);
+}
+.col-select {
+  width: 38px;
+  text-align: center;
+  padding-left: 12px !important;
+  padding-right: 6px !important;
+}
+.select-checkbox {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  vertical-align: middle;
 }
 
 .file-table th.sortable {

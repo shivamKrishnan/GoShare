@@ -2,6 +2,278 @@ let currentSortColumn = "name";
 let currentSortAsc = true;
 let currentTypeFilter = "all";
 
+const selectedItems = new Map(); // name -> { name, url, isDir, sizeBytes }
+let lastCheckedIndex = -1;
+
+function getVisibleFileRows() {
+  return Array.from(document.querySelectorAll("#file-table-body .file-row"))
+    .filter(r => r.style.display !== "none");
+}
+
+function applyRowSelectionVisual(row, isSelected) {
+  if (!row) return;
+  row.classList.toggle("selected", isSelected);
+  const cb = row.querySelector(".row-select-checkbox");
+  if (cb) cb.checked = isSelected;
+}
+
+function getRowSelectionMeta(row) {
+  return {
+    name: row.getAttribute("data-name") || "",
+    url: row.getAttribute("data-url") || "",
+    isDir: row.getAttribute("data-isdir") === "1",
+    sizeBytes: parseInt(row.getAttribute("data-size") || "0", 10) || 0
+  };
+}
+
+function syncSelectionUI() {
+  const bar = document.getElementById("selection-bar");
+  const badge = document.getElementById("selection-count-badge");
+  const sizeInfo = document.getElementById("selection-size-info");
+  const selectAll = document.getElementById("select-all-checkbox");
+
+  const count = selectedItems.size;
+  if (bar) {
+    bar.classList.toggle("show", count > 0);
+  }
+  if (badge) {
+    badge.innerText = count + " selected";
+  }
+  if (sizeInfo) {
+    let fileCount = 0;
+    let folderCount = 0;
+    let totalBytes = 0;
+    selectedItems.forEach(item => {
+      if (item.isDir) {
+        folderCount++;
+      } else {
+        fileCount++;
+        totalBytes += item.sizeBytes || 0;
+      }
+    });
+    const parts = [];
+    if (fileCount > 0) parts.push(fileCount + " file" + (fileCount === 1 ? "" : "s"));
+    if (folderCount > 0) parts.push(folderCount + " folder" + (folderCount === 1 ? "" : "s"));
+    if (fileCount > 0) parts.push(formatBytes(totalBytes));
+    sizeInfo.innerText = parts.join(" • ");
+  }
+
+  if (selectAll) {
+    const visibleRows = getVisibleFileRows();
+    if (visibleRows.length === 0) {
+      selectAll.checked = false;
+      selectAll.indeterminate = false;
+    } else {
+      let checkedCount = 0;
+      visibleRows.forEach(row => {
+        const name = row.getAttribute("data-name") || "";
+        if (selectedItems.has(name)) checkedCount++;
+      });
+      selectAll.checked = checkedCount === visibleRows.length;
+      selectAll.indeterminate = checkedCount > 0 && checkedCount < visibleRows.length;
+    }
+  }
+}
+
+function handleRowCheckboxClick(cb, event) {
+  if (event) event.stopPropagation();
+  const row = cb.closest(".file-row");
+  if (!row) return;
+  const visibleRows = getVisibleFileRows();
+  const idx = visibleRows.indexOf(row);
+  const targetState = !!cb.checked;
+
+  if (event && event.shiftKey && lastCheckedIndex !== -1 && idx !== -1) {
+    const start = Math.min(lastCheckedIndex, idx);
+    const end = Math.max(lastCheckedIndex, idx);
+    for (let i = start; i <= end; i++) {
+      const r = visibleRows[i];
+      const meta = getRowSelectionMeta(r);
+      if (!meta.name) continue;
+      if (targetState) {
+        selectedItems.set(meta.name, meta);
+      } else {
+        selectedItems.delete(meta.name);
+      }
+      applyRowSelectionVisual(r, targetState);
+    }
+  } else {
+    const meta = getRowSelectionMeta(row);
+    if (meta.name) {
+      if (targetState) {
+        selectedItems.set(meta.name, meta);
+      } else {
+        selectedItems.delete(meta.name);
+      }
+      applyRowSelectionVisual(row, targetState);
+    }
+  }
+
+  lastCheckedIndex = idx;
+  syncSelectionUI();
+}
+
+function toggleSelectAll(masterCb) {
+  const checked = !!(masterCb && masterCb.checked);
+  const visibleRows = getVisibleFileRows();
+  visibleRows.forEach(row => {
+    const meta = getRowSelectionMeta(row);
+    if (!meta.name) return;
+    if (checked) {
+      selectedItems.set(meta.name, meta);
+    } else {
+      selectedItems.delete(meta.name);
+    }
+    applyRowSelectionVisual(row, checked);
+  });
+  lastCheckedIndex = -1;
+  syncSelectionUI();
+}
+
+function clearSelection() {
+  selectedItems.clear();
+  lastCheckedIndex = -1;
+  document.querySelectorAll("#file-table-body .file-row").forEach(row => {
+    applyRowSelectionVisual(row, false);
+  });
+  syncSelectionUI();
+}
+
+function downloadSelectedAsZip() {
+  if (selectedItems.size === 0) return;
+  closeAllMenus();
+  const names = Array.from(selectedItems.keys());
+  const currentPath = window.location.pathname;
+  const sep = currentPath.includes("?") ? "&" : "?";
+  const zipUrl = currentPath + sep + "action=zip_selected";
+  const cleanDir = currentPath.replace(/[\\/\\\\]/g, "_").replace(/^_+/, "").replace(/_+$/, "") || "GoShare";
+  const zipName = names.length === 1 ? (names[0] + ".zip") : (cleanDir + "-selected.zip");
+
+  downloadFileWithProgress(zipUrl, zipName, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ items: names }),
+    supportsRange: false
+  });
+}
+
+async function downloadSelectedItems() {
+  if (selectedItems.size === 0) return;
+  closeAllMenus();
+
+  const items = Array.from(selectedItems.values());
+  if (items.length === 1 && !items[0].isDir) {
+    downloadFileWithProgress(items[0].url + "?download=1", items[0].name);
+    return;
+  }
+
+  const hasFolders = items.some(it => it.isDir);
+  let expandedFiles = [];
+
+  if (hasFolders) {
+    showToast("Collecting files from selected folders...");
+    for (const item of items) {
+      if (item.isDir) {
+        try {
+          const listUrl = item.url + (item.url.includes("?") ? "&" : "?") + "action=folder_files";
+          const resp = await fetch(listUrl);
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
+          const subFiles = await resp.json();
+          if (Array.isArray(subFiles)) {
+            subFiles.forEach(sf => {
+              const rel = sf.path ? (item.name + "/" + sf.path) : (item.name + "/" + sf.name);
+              expandedFiles.push({ name: sf.name, path: rel, url: sf.url });
+            });
+          }
+        } catch (err) {
+          alert("Failed to list folder '" + item.name + "': " + err);
+          return;
+        }
+      } else {
+        expandedFiles.push({ name: item.name, path: item.name, url: item.url });
+      }
+    }
+  } else {
+    expandedFiles = items.map(it => ({ name: it.name, path: it.name, url: it.url }));
+  }
+
+  if (expandedFiles.length === 0) {
+    alert("The selected items contain no files to download.");
+    return;
+  }
+
+  if ((hasFolders || expandedFiles.length > 1) && window.showDirectoryPicker) {
+    let destDirHandle = null;
+    try {
+      destDirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+    } catch (e) {
+      if (e.name === "AbortError") {
+        return;
+      }
+      console.warn("showDirectoryPicker failed, falling back:", e);
+    }
+    if (destDirHandle) {
+      await downloadFilesToDirectoryHandle(destDirHandle, expandedFiles);
+      return;
+    }
+  }
+
+  if (hasFolders) {
+    const useZip = confirm(
+      "Direct folder saving is unavailable in this browser.\n\n" +
+      "Click OK to download your selected files and folders as a single ZIP archive (preserves folder structure).\n" +
+      "Click Cancel to download individual files one-by-one."
+    );
+    if (useZip) {
+      downloadSelectedAsZip();
+      return;
+    }
+  }
+
+  showToast("Downloading " + expandedFiles.length + " file(s)...");
+  for (const f of expandedFiles) {
+    const downloadName = f.path ? f.path.replace(/\//g, "_") : f.name;
+    downloadFileWithProgress(f.url + "?download=1", downloadName);
+  }
+}
+
+async function deleteSelectedItems() {
+  const layout = document.getElementById("app-layout");
+  if (layout && layout.getAttribute("data-readonly") === "1") return;
+  if (selectedItems.size === 0) return;
+
+  const names = Array.from(selectedItems.keys());
+  if (!confirm("Are you sure you want to delete " + names.length + " selected item(s)? This cannot be undone.")) {
+    return;
+  }
+
+  const currentPath = window.location.pathname;
+  const sep = currentPath.includes("?") ? "&" : "?";
+  const targetUrl = currentPath + sep + "action=delete_batch";
+
+  try {
+    const resp = await fetch(targetUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "XMLHttpRequest"
+      },
+      body: JSON.stringify({ targets: names })
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok) {
+      const deletedCount = typeof data.deleted === "number" ? data.deleted : names.length;
+      showToast("Deleted " + deletedCount + " item(s)");
+      clearSelection();
+      loadDirectory(window.location.pathname, false);
+    } else {
+      alert("Batch delete failed: " + (data.message || ("HTTP " + resp.status)));
+    }
+  } catch (err) {
+    alert("Delete error: " + err);
+  }
+}
+
 function setTypeFilter(type) {
   currentTypeFilter = type;
   document.querySelectorAll(".filter-pill").forEach(p => {
@@ -101,6 +373,7 @@ function filterFiles() {
       row.style.display = "none";
     }
   });
+  syncSelectionUI();
 }
 
 function showMkdirModal() {
@@ -159,6 +432,11 @@ let transferIdCounter = Date.now();
 const activeDownloads = new Map(); // id -> download controller state
 const activeUploads = new Map();   // id -> upload controller state
 const UPLOAD_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB chunks for smooth pause/resume
+let currentUploadBatch = null;
+
+let transferRenderTimer = null;
+let lastTransferRenderAt = 0;
+let lastTransferSaveAt = 0;
 
 function saveTransfers() {
   try {
@@ -183,12 +461,13 @@ function loadTransfers() {
     if (raw) {
       transfers = JSON.parse(raw);
       transfers.forEach(t => {
-        if (t.status === "running") {
+        if (t.status === "running" || t.status === "queued") {
           t.status = "interrupted";
           t.metaText = "Interrupted";
+          t.speed = "";
         }
       });
-      renderTransfers();
+      renderTransfers(true);
     }
   } catch (_) {}
 }
@@ -268,7 +547,225 @@ function initSidebarResizer() {
   });
 }
 
-function renderTransfers() {
+function scheduleTransferRender(force) {
+  if (force) {
+    if (transferRenderTimer) {
+      clearTimeout(transferRenderTimer);
+      transferRenderTimer = null;
+    }
+    lastTransferRenderAt = Date.now();
+    renderTransfers(false);
+    return;
+  }
+  const now = Date.now();
+  if (now - lastTransferSaveAt >= 1000) {
+    lastTransferSaveAt = now;
+    saveTransfers();
+  }
+  if (now - lastTransferRenderAt >= 100) {
+    if (transferRenderTimer) {
+      clearTimeout(transferRenderTimer);
+      transferRenderTimer = null;
+    }
+    lastTransferRenderAt = now;
+    renderTransfers(false);
+  } else if (!transferRenderTimer) {
+    transferRenderTimer = setTimeout(() => {
+      transferRenderTimer = null;
+      lastTransferRenderAt = Date.now();
+      renderTransfers(false);
+    }, 100 - (now - lastTransferRenderAt));
+  }
+}
+
+function computeTransferPresentation(t) {
+  let badgeClass = "badge-download";
+  let badgeLabel = "DOWNLOAD";
+  if (t.type === "upload") {
+    badgeClass = "badge-upload";
+    badgeLabel = "UPLOAD";
+  } else if (t.status === "browser") {
+    badgeClass = "badge-browser";
+    badgeLabel = "BROWSER";
+  }
+
+  let statusColor = "var(--text-dim)";
+  if (t.status === "running") statusColor = "var(--accent)";
+  else if (t.status === "paused") statusColor = "#d29922";
+  else if (t.status === "failed" || t.status === "interrupted") statusColor = "var(--danger)";
+  else if (t.status === "complete") statusColor = "var(--text-muted)";
+  else if (t.status === "browser") statusColor = "#d29922";
+
+  const isIndeterminate = t.progress === -1;
+  const fillClass = (isIndeterminate && t.status === "running")
+    ? "transfer-progress-fill indeterminate"
+    : "transfer-progress-fill";
+  const fillWidth = isIndeterminate ? "" : Math.max(0, t.progress) + "%";
+  let fillBg = "";
+  if (t.status === "failed" || t.status === "interrupted") {
+    fillBg = "var(--danger)";
+  } else if (t.status === "paused") {
+    fillBg = "#d29922";
+  }
+
+  let progressLabel = "";
+  if (t.speed) {
+    progressLabel = t.speed;
+  } else if (t.status === "complete") {
+    progressLabel = "100%";
+  } else if (t.status === "paused") {
+    progressLabel = "Paused";
+  } else if (t.status === "queued") {
+    progressLabel = "Queued";
+  } else if (t.status === "browser") {
+    progressLabel = "Browser managed";
+  } else if (t.progress >= 0) {
+    progressLabel = t.progress + "%";
+  }
+
+  let actionMode = "none";
+  let actionHtml = "";
+  const hasLiveDl = activeDownloads.has(t.id);
+  const hasLiveUl = activeUploads.has(t.id);
+  if (t.status === "running" && (hasLiveDl || hasLiveUl)) {
+    actionMode = "running_ctrl";
+    actionHtml =
+      '<button type="button" class="transfer-act-btn" onclick="pauseTransfer(' + t.id + ')" title="Pause">Pause</button>' +
+      '<button type="button" class="transfer-act-btn danger" onclick="cancelTransfer(' + t.id + ')" title="Cancel">Cancel</button>';
+  } else if (t.status === "queued" && (hasLiveDl || hasLiveUl)) {
+    actionMode = "queued_ctrl";
+    actionHtml =
+      '<button type="button" class="transfer-act-btn danger" onclick="cancelTransfer(' + t.id + ')" title="Cancel">Cancel</button>';
+  } else if ((t.status === "paused" || t.status === "interrupted" || t.status === "failed") &&
+      (hasLiveDl || hasLiveUl || (t.fileUrl && !t.fileUrl.includes("action=zip_selected")))) {
+    const canResume = hasLiveUl || (hasLiveDl && activeDownloads.get(t.id).supportsRange) || (t.type === "download" && !!t.fileUrl && !t.fileUrl.includes("action=zip"));
+    if (canResume) {
+      actionMode = "resume_dismiss";
+      actionHtml =
+        '<button type="button" class="transfer-act-btn" onclick="resumeTransfer(' + t.id + ')" title="Resume">Resume</button>' +
+        '<button type="button" class="transfer-act-btn danger" onclick="cancelTransfer(' + t.id + ')" title="Dismiss">✕</button>';
+    } else if (hasLiveDl || (t.type === "download" && t.fileUrl)) {
+      actionMode = "retry_dismiss";
+      actionHtml =
+        '<button type="button" class="transfer-act-btn" onclick="resumeTransfer(' + t.id + ')" title="Retry">Retry</button>' +
+        '<button type="button" class="transfer-act-btn danger" onclick="cancelTransfer(' + t.id + ')" title="Dismiss">✕</button>';
+    }
+  }
+
+  return {
+    badgeClass,
+    badgeLabel,
+    statusColor,
+    fillClass,
+    fillWidth,
+    fillBg,
+    progressLabel,
+    actionMode,
+    actionHtml
+  };
+}
+
+function createTransferItemElement(t, p) {
+  const el = document.createElement("div");
+  el.className = "transfer-item";
+  el.setAttribute("data-transfer-id", String(t.id));
+  el.setAttribute("data-action-mode", p.actionMode);
+  el.setAttribute("data-badge-mode", p.badgeLabel);
+
+  const row = document.createElement("div");
+  row.className = "transfer-item-row";
+  const nameSpan = document.createElement("span");
+  nameSpan.className = "transfer-item-name";
+  nameSpan.title = t.name || "";
+  nameSpan.textContent = t.name || "";
+  const badgeSpan = document.createElement("span");
+  badgeSpan.className = "transfer-item-badge " + p.badgeClass;
+  badgeSpan.textContent = p.badgeLabel;
+  row.appendChild(nameSpan);
+  row.appendChild(badgeSpan);
+
+  const progBg = document.createElement("div");
+  progBg.className = "transfer-progress-bg";
+  const progFill = document.createElement("div");
+  progFill.className = p.fillClass;
+  progFill.style.width = p.fillWidth;
+  if (p.fillBg) progFill.style.background = p.fillBg;
+  progBg.appendChild(progFill);
+
+  const meta = document.createElement("div");
+  meta.className = "transfer-item-meta";
+  const statusSpan = document.createElement("span");
+  statusSpan.className = "transfer-status-text";
+  statusSpan.style.color = p.statusColor;
+  statusSpan.textContent = t.metaText || "";
+  meta.appendChild(statusSpan);
+
+  if (p.actionHtml) {
+    const actionsSpan = document.createElement("span");
+    actionsSpan.className = "transfer-actions";
+    actionsSpan.innerHTML = p.actionHtml;
+    meta.appendChild(actionsSpan);
+  }
+
+  const speedSpan = document.createElement("span");
+  speedSpan.className = "transfer-speed-text";
+  speedSpan.textContent = p.progressLabel || "";
+  meta.appendChild(speedSpan);
+
+  el.appendChild(row);
+  el.appendChild(progBg);
+  el.appendChild(meta);
+  return el;
+}
+
+function updateTransferItemElement(el, t, p) {
+  if (el.getAttribute("data-badge-mode") !== p.badgeLabel) {
+    el.setAttribute("data-badge-mode", p.badgeLabel);
+    const badgeSpan = el.querySelector(".transfer-item-badge");
+    if (badgeSpan) {
+      badgeSpan.className = "transfer-item-badge " + p.badgeClass;
+      badgeSpan.textContent = p.badgeLabel;
+    }
+  }
+
+  const progFill = el.querySelector(".transfer-progress-fill");
+  if (progFill) {
+    if (progFill.className !== p.fillClass) progFill.className = p.fillClass;
+    progFill.style.width = p.fillWidth;
+    progFill.style.background = p.fillBg || "";
+  }
+
+  const statusSpan = el.querySelector(".transfer-status-text");
+  if (statusSpan) {
+    statusSpan.style.color = p.statusColor;
+    if (statusSpan.textContent !== (t.metaText || "")) {
+      statusSpan.textContent = t.metaText || "";
+    }
+  }
+
+  const speedSpan = el.querySelector(".transfer-speed-text");
+  if (speedSpan && speedSpan.textContent !== (p.progressLabel || "")) {
+    speedSpan.textContent = p.progressLabel || "";
+  }
+
+  if (el.getAttribute("data-action-mode") !== p.actionMode) {
+    el.setAttribute("data-action-mode", p.actionMode);
+    const meta = el.querySelector(".transfer-item-meta");
+    let actionsSpan = meta ? meta.querySelector(".transfer-actions") : null;
+    if (p.actionHtml) {
+      if (!actionsSpan && meta) {
+        actionsSpan = document.createElement("span");
+        actionsSpan.className = "transfer-actions";
+        meta.insertBefore(actionsSpan, speedSpan);
+      }
+      if (actionsSpan) actionsSpan.innerHTML = p.actionHtml;
+    } else if (actionsSpan) {
+      actionsSpan.remove();
+    }
+  }
+}
+
+function renderTransfers(forceRebuild) {
   const list = document.getElementById("transfer-list");
   const summaryCount = document.getElementById("transfer-summary-count");
   const summarySpeed = document.getElementById("transfer-summary-speed");
@@ -323,94 +820,64 @@ function renderTransfers() {
   if (!list) return;
 
   if (transfers.length === 0) {
-    list.innerHTML = '<div class="transfer-empty" id="transfer-empty">' +
-      '<svg class="svg-icon" style="width:32px; height:32px;" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>' +
-      '<span style="font-weight:600; color:var(--text-muted);">No Transfers Yet</span>' +
-      '<span style="font-size:11px;">Upload or download files to track real-time progress here.</span>' +
-    '</div>';
+    if (!document.getElementById("transfer-empty")) {
+      list.innerHTML = '<div class="transfer-empty" id="transfer-empty">' +
+        '<svg class="svg-icon" style="width:32px; height:32px;" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>' +
+        '<span style="font-weight:600; color:var(--text-muted);">No Transfers Yet</span>' +
+        '<span style="font-size:11px;">Upload or download files to track real-time progress here.</span>' +
+      '</div>';
+    }
     return;
   }
 
-  let html = "";
+  const emptyEl = document.getElementById("transfer-empty");
+  if (emptyEl) emptyEl.remove();
+
+  const existingById = new Map();
+  if (!forceRebuild) {
+    Array.from(list.children).forEach(child => {
+      const tid = child.getAttribute("data-transfer-id");
+      if (tid) existingById.set(tid, child);
+    });
+  }
+
+  const desiredIds = new Set();
+  const desiredNodes = [];
   for (let i = transfers.length - 1; i >= 0; i--) {
     const t = transfers[i];
-    let badgeClass = "badge-download";
-    let badgeLabel = "DOWNLOAD";
-    if (t.type === "upload") {
-      badgeClass = "badge-upload";
-      badgeLabel = "UPLOAD";
-    } else if (t.status === "browser") {
-      badgeClass = "badge-browser";
-      badgeLabel = "BROWSER";
+    const key = String(t.id);
+    desiredIds.add(key);
+    const pres = computeTransferPresentation(t);
+    let el = !forceRebuild ? existingById.get(key) : null;
+    if (el) {
+      updateTransferItemElement(el, t, pres);
+    } else {
+      el = createTransferItemElement(t, pres);
     }
-
-    let statusColor = "var(--text-dim)";
-    if (t.status === "running") statusColor = "var(--accent)";
-    else if (t.status === "paused") statusColor = "#d29922";
-    else if (t.status === "failed" || t.status === "interrupted") statusColor = "var(--danger)";
-    else if (t.status === "complete") statusColor = "var(--text-muted)";
-    else if (t.status === "browser") statusColor = "#d29922";
-
-    const isIndeterminate = t.progress === -1;
-    const fillClass = (isIndeterminate && t.status === "running") ? "transfer-progress-fill indeterminate" : "transfer-progress-fill";
-    let fillStyle = isIndeterminate ? "" : "width: " + Math.max(0, t.progress) + "%;";
-    if (t.status === 'failed' || t.status === 'interrupted') {
-      fillStyle += " background: var(--danger);";
-    } else if (t.status === 'paused') {
-      fillStyle += " background: #d29922;";
-    }
-
-    let progressLabel = "";
-    if (t.speed) {
-      progressLabel = t.speed;
-    } else if (t.status === "complete") {
-      progressLabel = "100%";
-    } else if (t.status === "paused") {
-      progressLabel = "Paused";
-    } else if (t.status === "browser") {
-      progressLabel = "Browser managed";
-    } else if (t.progress >= 0) {
-      progressLabel = t.progress + "%";
-    }
-
-    let actionBtns = "";
-    const hasLiveDl = activeDownloads.has(t.id);
-    const hasLiveUl = activeUploads.has(t.id);
-    if (t.status === "running" && (hasLiveDl || hasLiveUl)) {
-      actionBtns += '<button type="button" class="transfer-act-btn" onclick="pauseTransfer(' + t.id + ')" title="Pause">Pause</button>';
-      actionBtns += '<button type="button" class="transfer-act-btn danger" onclick="cancelTransfer(' + t.id + ')" title="Cancel">Cancel</button>';
-    } else if ((t.status === "paused" || t.status === "interrupted" || t.status === "failed") && (hasLiveDl || hasLiveUl || t.fileUrl)) {
-      const canResume = hasLiveUl || (hasLiveDl && activeDownloads.get(t.id).supportsRange) || (t.type === "download" && !!t.fileUrl && !t.fileUrl.includes("action=zip"));
-      if (canResume) {
-        actionBtns += '<button type="button" class="transfer-act-btn" onclick="resumeTransfer(' + t.id + ')" title="Resume">Resume</button>';
-      } else if (t.type === "download" && t.fileUrl) {
-        actionBtns += '<button type="button" class="transfer-act-btn" onclick="resumeTransfer(' + t.id + ')" title="Retry">Retry</button>';
-      }
-      actionBtns += '<button type="button" class="transfer-act-btn danger" onclick="cancelTransfer(' + t.id + ')" title="Dismiss">✕</button>';
-    }
-
-    html += '<div class="transfer-item">' +
-      '<div class="transfer-item-row">' +
-        '<span class="transfer-item-name" title="' + escapeHtml(t.name) + '">' + escapeHtml(t.name) + '</span>' +
-        '<span class="transfer-item-badge ' + badgeClass + '">' + badgeLabel + '</span>' +
-      '</div>' +
-      '<div class="transfer-progress-bg">' +
-        '<div class="' + fillClass + '" style="' + fillStyle + '"></div>' +
-      '</div>' +
-      '<div class="transfer-item-meta">' +
-        '<span style="color: ' + statusColor + ';">' + escapeHtml(t.metaText) + '</span>' +
-        (actionBtns ? '<span class="transfer-actions">' + actionBtns + '</span>' : '') +
-        '<span>' + escapeHtml(progressLabel) + '</span>' +
-      '</div>' +
-    '</div>';
+    desiredNodes.push(el);
   }
-  list.innerHTML = html;
+
+  // Remove stale DOM children not in desiredIds (or all if forceRebuild)
+  Array.from(list.children).forEach(child => {
+    const tid = child.getAttribute("data-transfer-id");
+    if (forceRebuild || !tid || !desiredIds.has(tid)) {
+      child.remove();
+    }
+  });
+
+  // Insert/reorder without disturbing existing matching nodes whose position didn't change
+  desiredNodes.forEach((node, idx) => {
+    const currentAtIdx = list.children[idx];
+    if (currentAtIdx !== node) {
+      list.insertBefore(node, currentAtIdx || null);
+    }
+  });
 }
 
 function clearCompletedTransfers() {
-  transfers = transfers.filter(t => t.status === "running");
+  transfers = transfers.filter(t => t.status === "running" || t.status === "queued");
   saveTransfers();
-  renderTransfers();
+  renderTransfers(true);
 }
 
 function trackDownload(name, url) {
@@ -427,7 +894,7 @@ function trackDownload(name, url) {
   };
   transfers.push(item);
   saveTransfers();
-  renderTransfers();
+  renderTransfers(true);
   showToast("Download started in browser: " + name);
 }
 
@@ -439,12 +906,17 @@ function downloadCurrentFolderZip() {
 }
 
 // Downloads file/zip with REAL streaming chunk progress, HTTP Range pause/resume, and direct disk write
-async function downloadFileWithProgress(fileUrl, fileName) {
+async function downloadFileWithProgress(fileUrl, fileName, opts) {
   closeAllMenus();
   const sidebar = document.getElementById("transfer-sidebar");
   const resizer = document.getElementById("transfer-resizer");
   if (sidebar) sidebar.classList.remove("collapsed");
   if (resizer) resizer.classList.remove("hidden");
+
+  const method = (opts && opts.method) || "GET";
+  const supportsRange = (opts && typeof opts.supportsRange === "boolean")
+    ? opts.supportsRange
+    : (method === "GET" && !fileUrl.includes("action=zip") && !fileUrl.includes("action=zip_selected"));
 
   const transferId = transferIdCounter++;
   const tItem = {
@@ -456,20 +928,24 @@ async function downloadFileWithProgress(fileUrl, fileName) {
     metaText: "Connecting...",
     speed: "",
     fileUrl: fileUrl,
+    metaPrefix: (opts && opts.metaPrefix) || "",
     timestamp: Date.now()
   };
   const dlState = {
     id: transferId,
     fileUrl: fileUrl,
     fileName: fileName,
+    fetchMethod: method,
+    fetchHeaders: (opts && opts.headers) || {},
+    fetchBody: opts && opts.body,
     abortCtrl: null,
     reader: null,
     receivedBytes: 0,
     totalBytes: 0,
-    supportsRange: !fileUrl.includes("action=zip"),
-    chunks: [],
-    fileHandle: null,
-    writable: null,
+    supportsRange: supportsRange,
+    chunks: (opts && opts.writable) ? null : [],
+    fileHandle: (opts && opts.fileHandle) || null,
+    writable: (opts && opts.writable) || null,
     mimeType: "application/octet-stream",
     paused: false,
     cancelled: false
@@ -477,36 +953,64 @@ async function downloadFileWithProgress(fileUrl, fileName) {
   activeDownloads.set(transferId, dlState);
   transfers.push(tItem);
   saveTransfers();
-  renderTransfers();
+  renderTransfers(true);
   await runDownloadLoop(tItem, dlState);
+  return { tItem, dlState };
 }
 
 async function runDownloadLoop(tItem, dlState) {
+  if (dlState.cancelled) return;
+  if (!dlState.supportsRange && dlState.receivedBytes > 0) {
+    dlState.receivedBytes = 0;
+    if (!dlState.writable) dlState.chunks = [];
+  }
+
   dlState.paused = false;
   dlState.abortCtrl = new AbortController();
   tItem.status = "running";
-  tItem.metaText = dlState.receivedBytes > 0 ? "Resuming from " + formatBytes(dlState.receivedBytes) + "..." : "Connecting...";
-  renderTransfers();
+  tItem.metaText = dlState.receivedBytes > 0
+    ? "Resuming from " + formatBytes(dlState.receivedBytes) + "..."
+    : ((tItem.metaPrefix ? tItem.metaPrefix + " " : "") + "Connecting...");
+  renderTransfers(true);
 
   try {
-    const headers = {};
-    if (dlState.receivedBytes > 0 && dlState.supportsRange) {
+    const headers = Object.assign({}, dlState.fetchHeaders || {});
+    if (dlState.receivedBytes > 0 && dlState.supportsRange && (dlState.fetchMethod || "GET") === "GET") {
       headers["Range"] = "bytes=" + dlState.receivedBytes + "-";
     }
-    const resp = await fetch(dlState.fileUrl, { headers: headers, signal: dlState.abortCtrl.signal });
+    const fetchInit = {
+      method: dlState.fetchMethod || "GET",
+      headers: headers,
+      signal: dlState.abortCtrl.signal
+    };
+    if (dlState.fetchBody !== undefined && dlState.fetchBody !== null && fetchInit.method !== "GET" && fetchInit.method !== "HEAD") {
+      fetchInit.body = dlState.fetchBody;
+    }
+
+    const resp = await fetch(dlState.fileUrl, fetchInit);
+    if (dlState.cancelled) return;
+    if (dlState.paused) {
+      tItem.status = "paused";
+      tItem.speed = "";
+      tItem.metaText = "Paused at " + formatBytes(dlState.receivedBytes) + (dlState.totalBytes > 0 ? " / " + formatBytes(dlState.totalBytes) : "");
+      saveTransfers();
+      renderTransfers(true);
+      return;
+    }
     if (!resp.ok && resp.status !== 206) throw new Error("HTTP " + resp.status);
 
     if (dlState.receivedBytes > 0 && resp.status !== 206) {
       // Server returned full 200 instead of 206 (e.g. dynamic ZIP stream) -> restart from 0
       dlState.receivedBytes = 0;
-      dlState.chunks = [];
-      if (dlState.writable && dlState.writable.seek) {
-        try { await dlState.writable.seek(0); } catch (_) {}
+      if (!dlState.writable) dlState.chunks = [];
+      if (dlState.writable) {
+        try { if (dlState.writable.truncate) await dlState.writable.truncate(0); } catch (_) {}
+        try { if (dlState.writable.seek) await dlState.writable.seek(0); } catch (_) {}
       }
     }
 
     const acceptRanges = (resp.headers.get("accept-ranges") || "").toLowerCase();
-    if (acceptRanges === "bytes") dlState.supportsRange = true;
+    if (acceptRanges === "bytes" && (dlState.fetchMethod || "GET") === "GET") dlState.supportsRange = true;
     if (resp.status === 206) {
       const cr = resp.headers.get("content-range") || "";
       const slashIdx = cr.lastIndexOf("/");
@@ -525,14 +1029,28 @@ async function runDownloadLoop(tItem, dlState) {
 
     if (!reader) {
       const blob = await resp.blob();
-      saveBlob(blob, dlState.fileName);
+      if (dlState.cancelled) return;
+      if (dlState.paused) {
+        tItem.status = "paused";
+        tItem.speed = "";
+        saveTransfers();
+        renderTransfers(true);
+        return;
+      }
+      if (dlState.writable) {
+        await dlState.writable.write(blob);
+        await dlState.writable.close();
+        dlState.writable = null;
+      } else {
+        saveBlob(blob, dlState.fileName);
+      }
       tItem.progress = 100;
       tItem.status = "complete";
-      tItem.metaText = "Completed (" + formatBytes(blob.size) + ")";
+      tItem.metaText = (tItem.metaPrefix ? tItem.metaPrefix + " Saved (" : "Completed (") + formatBytes(blob.size) + ")";
       tItem.speed = "";
       activeDownloads.delete(dlState.id);
       saveTransfers();
-      renderTransfers();
+      renderTransfers(true);
       return;
     }
 
@@ -543,12 +1061,12 @@ async function runDownloadLoop(tItem, dlState) {
         dlState.chunks = null;
       } catch (e) {
         if (e.name === "AbortError") {
-          reader.cancel();
+          try { reader.cancel(); } catch (_) {}
           tItem.status = "failed";
           tItem.metaText = "Cancelled by user";
           activeDownloads.delete(dlState.id);
           saveTransfers();
-          renderTransfers();
+          renderTransfers(true);
           return;
         }
       }
@@ -556,9 +1074,12 @@ async function runDownloadLoop(tItem, dlState) {
 
     let lastTime = Date.now();
     let lastBytes = dlState.receivedBytes;
+    const prefix = tItem.metaPrefix ? (tItem.metaPrefix + " ") : "";
 
     while (true) {
+      if (dlState.cancelled || dlState.paused) break;
       const { done, value } = await reader.read();
+      if (dlState.cancelled || dlState.paused) break;
       if (done) break;
 
       if (dlState.writable) {
@@ -566,6 +1087,8 @@ async function runDownloadLoop(tItem, dlState) {
       } else {
         dlState.chunks.push(value);
       }
+      if (dlState.cancelled || dlState.paused) break;
+
       dlState.receivedBytes += value.length;
 
       const now = Date.now();
@@ -580,12 +1103,32 @@ async function runDownloadLoop(tItem, dlState) {
 
       if (dlState.totalBytes > 0) {
         tItem.progress = Math.min(99, Math.round((dlState.receivedBytes / dlState.totalBytes) * 100));
-        tItem.metaText = formatBytes(dlState.receivedBytes) + " / " + formatBytes(dlState.totalBytes);
+        tItem.metaText = prefix + formatBytes(dlState.receivedBytes) + " / " + formatBytes(dlState.totalBytes);
       } else {
         tItem.progress = -1;
-        tItem.metaText = formatBytes(dlState.receivedBytes) + " downloaded";
+        tItem.metaText = prefix + formatBytes(dlState.receivedBytes) + " downloaded";
       }
-      renderTransfers();
+      scheduleTransferRender(false);
+    }
+
+    if (dlState.cancelled) {
+      if (dlState.writable) {
+        try { await dlState.writable.abort(); } catch (_) {}
+        dlState.writable = null;
+      }
+      activeDownloads.delete(dlState.id);
+      saveTransfers();
+      renderTransfers(true);
+      return;
+    }
+
+    if (dlState.paused) {
+      tItem.status = "paused";
+      tItem.speed = "";
+      tItem.metaText = "Paused at " + formatBytes(dlState.receivedBytes) + (dlState.totalBytes > 0 ? " / " + formatBytes(dlState.totalBytes) : "");
+      saveTransfers();
+      renderTransfers(true);
+      return;
     }
 
     if (dlState.writable) {
@@ -598,11 +1141,11 @@ async function runDownloadLoop(tItem, dlState) {
 
     tItem.progress = 100;
     tItem.status = "complete";
-    tItem.metaText = "Completed (" + formatBytes(dlState.receivedBytes) + ")";
+    tItem.metaText = (tItem.metaPrefix ? tItem.metaPrefix + " Saved (" : "Completed (") + formatBytes(dlState.receivedBytes) + ")";
     tItem.speed = "";
     activeDownloads.delete(dlState.id);
     saveTransfers();
-    renderTransfers();
+    renderTransfers(true);
   } catch (err) {
     if (dlState.cancelled) {
       if (dlState.writable) {
@@ -611,15 +1154,16 @@ async function runDownloadLoop(tItem, dlState) {
       }
       activeDownloads.delete(dlState.id);
       saveTransfers();
-      renderTransfers();
+      renderTransfers(true);
       return;
     }
     if (dlState.paused || (err && err.name === "AbortError")) {
+      dlState.paused = true;
       tItem.status = "paused";
       tItem.speed = "";
       tItem.metaText = "Paused at " + formatBytes(dlState.receivedBytes) + (dlState.totalBytes > 0 ? " / " + formatBytes(dlState.totalBytes) : "");
       saveTransfers();
-      renderTransfers();
+      renderTransfers(true);
       return;
     }
     console.error("Download error:", err);
@@ -629,28 +1173,45 @@ async function runDownloadLoop(tItem, dlState) {
       : "Download failed";
     tItem.speed = "";
     saveTransfers();
-    renderTransfers();
+    renderTransfers(true);
+  } finally {
+    dlState.reader = null;
+    dlState.abortCtrl = null;
   }
 }
 
 function pauseTransfer(id) {
+  const tItem = transfers.find(t => t.id === id);
   const dl = activeDownloads.get(id);
   if (dl) {
     dl.paused = true;
-    if (dl.abortCtrl) dl.abortCtrl.abort();
+    if (tItem) {
+      tItem.status = "paused";
+      tItem.speed = "";
+      tItem.metaText = "Paused at " + formatBytes(dl.receivedBytes) + (dl.totalBytes > 0 ? " / " + formatBytes(dl.totalBytes) : "");
+      saveTransfers();
+      renderTransfers(true);
+    }
+    if (dl.reader) {
+      try { dl.reader.cancel(); } catch (_) {}
+    }
+    if (dl.abortCtrl) {
+      try { dl.abortCtrl.abort(); } catch (_) {}
+    }
     return;
   }
   const ul = activeUploads.get(id);
   if (ul) {
     ul.paused = true;
-    if (ul.xhr) ul.xhr.abort();
-    const tItem = transfers.find(t => t.id === id);
     if (tItem) {
       tItem.status = "paused";
       tItem.speed = "";
       tItem.metaText = "Paused at " + formatBytes(ul.offset) + " / " + formatBytes(ul.total);
       saveTransfers();
-      renderTransfers();
+      renderTransfers(true);
+    }
+    if (ul.xhr) {
+      try { ul.xhr.abort(); } catch (_) {}
     }
   }
 }
@@ -671,11 +1232,14 @@ async function resumeTransfer(id) {
     return;
   }
 
-  if (tItem.type === "download" && tItem.fileUrl) {
+  if (tItem.type === "download" && tItem.fileUrl && !tItem.fileUrl.includes("action=zip_selected")) {
     const dlState = {
       id: tItem.id,
       fileUrl: tItem.fileUrl,
       fileName: tItem.name,
+      fetchMethod: "GET",
+      fetchHeaders: {},
+      fetchBody: null,
       abortCtrl: null,
       reader: null,
       receivedBytes: 0,
@@ -695,24 +1259,60 @@ async function resumeTransfer(id) {
 
 async function cancelTransfer(id) {
   const dl = activeDownloads.get(id);
+  const ul = activeUploads.get(id);
+
   if (dl) {
     dl.cancelled = true;
-    if (dl.abortCtrl) dl.abortCtrl.abort();
     activeDownloads.delete(id);
   }
-  const ul = activeUploads.get(id);
   if (ul) {
     ul.cancelled = true;
-    if (ul.xhr) ul.xhr.abort();
     activeUploads.delete(id);
+  }
+
+  transfers = transfers.filter(t => t.id !== id);
+  saveTransfers();
+  renderTransfers(true);
+
+  if (dl) {
+    if (dl.reader) {
+      try { dl.reader.cancel(); } catch (_) {}
+    }
+    if (dl.abortCtrl) {
+      try { dl.abortCtrl.abort(); } catch (_) {}
+    }
+    if (dl.writable) {
+      try { await dl.writable.abort(); } catch (_) {}
+      dl.writable = null;
+    }
+  }
+
+  if (ul) {
+    const pendingReq = ul.activeReqPromise;
+    if (ul.xhr) {
+      try { ul.xhr.abort(); } catch (_) {}
+    }
+    if (pendingReq) {
+      await Promise.race([
+        pendingReq.catch(() => {}),
+        new Promise(r => setTimeout(r, 400))
+      ]);
+    }
     try {
       const cancelUrl = ul.baseDir + (ul.baseDir.includes("?") ? "&" : "?") + "action=upload_cancel&path=" + encodeURIComponent(ul.relPath);
       await fetch(cancelUrl, { method: "POST" });
     } catch (_) {}
   }
-  transfers = transfers.filter(t => t.id !== id);
-  saveTransfers();
-  renderTransfers();
+}
+
+async function cancelCurrentUploadBatch() {
+  const batch = currentUploadBatch;
+  hideProgressModal();
+  if (!batch) return;
+  batch.cancelled = true;
+  const cancels = batch.items.map(ul => cancelTransfer(ul.id));
+  await Promise.allSettled(cancels);
+  showToast("Upload cancelled");
 }
 
 function saveBlob(blob, fileName) {
@@ -728,6 +1328,7 @@ function saveBlob(blob, fileName) {
 
 async function loadDirectory(urlPath, pushState) {
   if (!urlPath) urlPath = "/";
+  clearSelection();
   try {
     const reqUrl = urlPath + (urlPath.includes("?") ? "&" : "?") + "ajax=1";
     const resp = await fetch(reqUrl, {
@@ -761,7 +1362,8 @@ async function loadDirectory(urlPath, pushState) {
     }
     const oneByOneBtn = document.getElementById("current-folder-one-by-one");
     if (oneByOneBtn) {
-      oneByOneBtn.setAttribute("onclick", "downloadFolderFilesOneByOne('" + escapeHtml(data.currentPath) + "')");
+      oneByOneBtn.setAttribute("data-folder-url", data.currentUrl || data.currentPath || "/");
+      oneByOneBtn.setAttribute("onclick", "downloadCurrentFolderOneByOne(this)");
     }
 
     // Update file table
@@ -770,6 +1372,7 @@ async function loadDirectory(urlPath, pushState) {
       let rowsHtml = "";
       if (data.hasParent && data.parentUrl) {
         rowsHtml += '<tr class="parent-row" data-name="..">' +
+          '<td class="col-select"></td>' +
           '<td class="col-name">' +
             '<div class="file-name-cell">' +
               '<svg class="file-icon icon-folder" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>' +
@@ -787,7 +1390,7 @@ async function loadDirectory(urlPath, pushState) {
           rowsHtml += renderRowHtml(item, data.readOnly);
         });
       } else if (!data.hasParent) {
-        rowsHtml += '<tr><td colspan="4"><div class="empty-state">' +
+        rowsHtml += '<tr><td colspan="5"><div class="empty-state">' +
           '<svg class="svg-icon" style="width:36px; height:36px; stroke: var(--text-dim);" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>' +
           '<p>This directory is empty.</p>' +
           (!data.readOnly ? '<p style="font-size: 12px; color: var(--text-dim);">Drop files here or click Upload above.</p>' : '') +
@@ -796,14 +1399,15 @@ async function loadDirectory(urlPath, pushState) {
       tbody.innerHTML = rowsHtml;
     }
 
-    // Reset filter
+    // Reset filter & selection
     const filterInput = document.getElementById("filter-input");
     if (filterInput) filterInput.value = "";
     applyCurrentSortAndFilter();
 
     // Update browser URL & Title
     if (pushState) {
-      window.history.pushState({ path: data.currentPath }, "", data.currentPath);
+      const nextUrl = data.currentUrl || data.currentPath;
+      window.history.pushState({ path: data.currentPath }, "", nextUrl);
     }
     document.title = "GoShare \u2014 " + data.currentPath;
   } catch (err) {
@@ -817,6 +1421,47 @@ function navigateFolder(url, e) {
     e.preventDefault();
   }
   loadDirectory(url, true);
+}
+
+function downloadRowFile(btn) {
+  const row = btn && btn.closest ? btn.closest(".file-row") : null;
+  if (!row) return;
+  const fileUrl = row.getAttribute("data-url") || "";
+  const fileName = row.getAttribute("data-name") || "download";
+  if (!fileUrl) return;
+  const sep = fileUrl.includes("?") ? "&" : "?";
+  downloadFileWithProgress(fileUrl + sep + "download=1", fileName);
+}
+
+function downloadRowZip(btn) {
+  const row = btn && btn.closest ? btn.closest(".file-row") : null;
+  if (!row) return;
+  const folderUrl = row.getAttribute("data-url") || "";
+  const folderName = row.getAttribute("data-name") || "folder";
+  if (!folderUrl) return;
+  const sep = folderUrl.includes("?") ? "&" : "?";
+  downloadFileWithProgress(folderUrl + sep + "action=zip", folderName + ".zip");
+}
+
+function downloadRowFolderOneByOne(btn) {
+  const row = btn && btn.closest ? btn.closest(".file-row") : null;
+  if (!row) return;
+  const folderUrl = row.getAttribute("data-url") || "";
+  if (!folderUrl) return;
+  downloadFolderFilesOneByOne(folderUrl);
+}
+
+function downloadCurrentFolderOneByOne(btn) {
+  const folderUrl = (btn && btn.getAttribute("data-folder-url")) || window.location.pathname;
+  downloadFolderFilesOneByOne(folderUrl);
+}
+
+function deleteRowItem(btn, event) {
+  const row = btn && btn.closest ? btn.closest(".file-row") : null;
+  if (!row) return;
+  const targetName = row.getAttribute("data-name") || "";
+  if (!targetName) return;
+  deleteItem(targetName, event);
 }
 
 function renderRowHtml(item, readOnly) {
@@ -862,30 +1507,31 @@ function renderRowHtml(item, readOnly) {
       '</button>' +
       '<div class="folder-menu row-folder-menu" onclick="event.stopPropagation()">' +
         '<div class="folder-menu-header">' + escapeHtml(item.name) + '</div>' +
-        '<div class="folder-menu-item" onclick="downloadFileWithProgress(\'' + escapeHtml(item.url) + '?action=zip\', \'' + escapeHtml(item.name) + '.zip\')">' +
+        '<div class="folder-menu-item" onclick="downloadRowZip(this)">' +
           '<svg viewBox="0 0 24 24"><path d="M21 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v3m18 0v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8m18 0H3m7 4h4"/></svg>' +
           'Download as ZIP' +
         '</div>' +
-        '<div class="folder-menu-item" onclick="downloadFolderFilesOneByOne(\'' + escapeHtml(item.url) + '\')">' +
+        '<div class="folder-menu-item" onclick="downloadRowFolderOneByOne(this)">' +
           '<svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>' +
           'Download Files (One-by-One)' +
         '</div>' +
       '</div>' +
     '</div>';
   } else {
-    actionsHtml += '<button type="button" class="btn-icon-only" title="Download file" onclick="downloadFileWithProgress(\'' + escapeHtml(item.url) + '?download=1\', \'' + escapeHtml(item.name) + '\')">' +
+    actionsHtml += '<button type="button" class="btn-icon-only" title="Download file" onclick="downloadRowFile(this)">' +
       '<svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>' +
     '</button>';
   }
 
   if (!readOnly) {
-    actionsHtml += '<button type="button" class="btn-icon-only btn-icon-danger" title="Delete" onclick="deleteItem(\'' + escapeHtml(item.name) + '\', event)">' +
+    actionsHtml += '<button type="button" class="btn-icon-only btn-icon-danger" title="Delete" onclick="deleteRowItem(this, event)">' +
       '<svg class="svg-icon" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></svg>' +
     '</button>';
   }
   actionsHtml += '</div>';
 
-  return '<tr class="file-row" data-name="' + escapeHtml(item.name) + '" data-size="' + (item.sizeBytes || 0) + '" data-time="' + (item.modTimeUnix || 0) + '" data-isdir="' + (item.isDir ? '1' : '0') + '" data-type="' + escapeHtml(item.iconType || 'document') + '">' +
+  return '<tr class="file-row" data-name="' + escapeHtml(item.name) + '" data-url="' + escapeHtml(item.url) + '" data-size="' + (item.sizeBytes || 0) + '" data-time="' + (item.modTimeUnix || 0) + '" data-isdir="' + (item.isDir ? '1' : '0') + '" data-type="' + escapeHtml(item.iconType || 'document') + '">' +
+    '<td class="col-select"><input type="checkbox" class="select-checkbox row-select-checkbox" aria-label="Select ' + escapeHtml(item.name) + '" onclick="handleRowCheckboxClick(this, event)"></td>' +
     '<td class="col-name"><div class="file-name-cell">' + nameInner + '</div></td>' +
     '<td class="col-size">' + escapeHtml(item.sizeFormatted) + '</td>' +
     '<td class="col-date">' + escapeHtml(item.modTime) + '</td>' +
@@ -946,6 +1592,44 @@ async function getSubdirectoryHandle(rootDirHandle, pathStr) {
   return currentHandle;
 }
 
+async function downloadFilesToDirectoryHandle(destDirHandle, files) {
+  const sidebar = document.getElementById("transfer-sidebar");
+  const resizer = document.getElementById("transfer-resizer");
+  if (sidebar) sidebar.classList.remove("collapsed");
+  if (resizer) resizer.classList.remove("hidden");
+
+  showToast("Saving " + files.length + " file(s) with folder structure preserved...");
+
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    try {
+      const rel = f.path || f.name;
+      const lastSlash = rel.lastIndexOf("/");
+      let targetDir = destDirHandle;
+      let targetFilename = f.name;
+
+      if (lastSlash !== -1) {
+        const subDirRel = rel.substring(0, lastSlash);
+        targetDir = await getSubdirectoryHandle(destDirHandle, subDirRel);
+        targetFilename = rel.substring(lastSlash + 1);
+      }
+
+      const fileHandle = await targetDir.getFileHandle(targetFilename, { create: true });
+      const writable = await fileHandle.createWritable();
+
+      await downloadFileWithProgress(f.url + (f.url.includes("?") ? "&" : "?") + "download=1", rel, {
+        fileHandle: fileHandle,
+        writable: writable,
+        supportsRange: true,
+        metaPrefix: "File " + (i + 1) + "/" + files.length
+      });
+    } catch (err) {
+      console.error("Failed preparing file save " + (f.path || f.name), err);
+    }
+  }
+  showToast("Finished processing " + files.length + " file(s)!");
+}
+
 // Downloads all folder files one-by-one, preserving subfolder hierarchy
 async function downloadFolderFilesOneByOne(folderUrl) {
   closeAllMenus();
@@ -981,99 +1665,7 @@ async function downloadFolderFilesOneByOne(folderUrl) {
     }
 
     if (destDirHandle) {
-      // Open sidebar if collapsed
-      const sidebar = document.getElementById("transfer-sidebar");
-      if (sidebar) sidebar.classList.remove("collapsed");
-
-      showToast("Saving " + files.length + " files with folder structure preserved...");
-
-      for (let i = 0; i < files.length; i++) {
-        const f = files[i];
-        const fileId = transferIdCounter++;
-        const tItem = {
-          id: fileId,
-          name: f.path || f.name,
-          type: "download",
-          progress: 0,
-          status: "running",
-          metaText: "File " + (i + 1) + " of " + files.length + " (0%)",
-          speed: ""
-        };
-        transfers.push(tItem);
-        renderTransfers();
-
-        try {
-          // Parse relative path segments to create subfolder hierarchy
-          const lastSlash = f.path.lastIndexOf("/");
-          let targetDir = destDirHandle;
-          let targetFilename = f.name;
-
-          if (lastSlash !== -1) {
-            const subDirRel = f.path.substring(0, lastSlash);
-            targetDir = await getSubdirectoryHandle(destDirHandle, subDirRel);
-            targetFilename = f.path.substring(lastSlash + 1);
-          }
-
-          // Stream file from server with chunk progress & speed calculation
-          const fileResp = await fetch(f.url + "?download=1");
-          if (!fileResp.ok) throw new Error("HTTP " + fileResp.status);
-
-          const contentLength = parseInt(fileResp.headers.get("content-length") || "0", 10);
-          const fileHandle = await targetDir.getFileHandle(targetFilename, { create: true });
-          const writable = await fileHandle.createWritable();
-
-          if (fileResp.body && fileResp.body.getReader) {
-            const reader = fileResp.body.getReader();
-            let receivedBytes = 0;
-            let lastTime = Date.now();
-            let lastBytes = 0;
-
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              await writable.write(value);
-              receivedBytes += value.length;
-
-              const now = Date.now();
-              const timeDiff = (now - lastTime) / 1000;
-              if (timeDiff >= 0.35) {
-                const bytesDiff = receivedBytes - lastBytes;
-                const speedMB = (bytesDiff / (1024 * 1024)) / timeDiff;
-                tItem.speed = speedMB > 0.05 ? speedMB.toFixed(2) + " MB/s" : (bytesDiff / 1024 / timeDiff).toFixed(0) + " KB/s";
-                lastTime = now;
-                lastBytes = receivedBytes;
-              }
-
-              if (contentLength > 0) {
-                tItem.progress = Math.min(99, Math.round((receivedBytes / contentLength) * 100));
-                tItem.metaText = "File " + (i + 1) + "/" + files.length + " (" + formatBytes(receivedBytes) + " / " + formatBytes(contentLength) + ")";
-              } else {
-                tItem.metaText = "File " + (i + 1) + "/" + files.length + " (" + formatBytes(receivedBytes) + ")";
-              }
-              renderTransfers();
-            }
-            await writable.close();
-          } else {
-            const blob = await fileResp.blob();
-            await writable.write(blob);
-            await writable.close();
-          }
-
-          tItem.progress = 100;
-          tItem.status = "complete";
-          tItem.metaText = "Saved (" + (i + 1) + "/" + files.length + ")";
-          tItem.speed = "";
-          saveTransfers();
-          renderTransfers();
-        } catch (err) {
-          console.error("Failed downloading file " + f.path, err);
-          tItem.status = "failed";
-          tItem.metaText = "Error saving file";
-          saveTransfers();
-          renderTransfers();
-        }
-      }
-      showToast("All " + files.length + " files saved with folder hierarchy!");
+      await downloadFilesToDirectoryHandle(destDirHandle, files);
       return;
     }
   }
@@ -1086,39 +1678,17 @@ async function downloadFolderFilesOneByOne(folderUrl) {
   );
 
   if (useZip) {
-    window.location.href = folderUrl + (folderUrl.includes("?") ? "&" : "?") + "action=zip";
-    trackDownload("Folder (ZIP)", folderUrl + "?action=zip");
+    const cleanName = folderUrl.replace(/[\/\\]/g, "_").replace(/^_+/, "").replace(/_+$/, "") || "folder";
+    downloadFileWithProgress(folderUrl + (folderUrl.includes("?") ? "&" : "?") + "action=zip", cleanName + ".zip");
     return;
   }
 
   showToast("Downloading " + files.length + " files one-by-one...");
-  let delay = 0;
-  files.forEach((f, idx) => {
-    setTimeout(() => {
-      const fileId = transferIdCounter++;
-      const downloadName = f.path ? f.path.replace(/\//g, "_") : f.name;
-      const tItem = {
-        id: fileId,
-        name: downloadName,
-        type: "download",
-        progress: 100,
-        status: "complete",
-        metaText: "File " + (idx + 1) + " of " + files.length,
-        speed: ""
-      };
-      transfers.push(tItem);
-      saveTransfers();
-      renderTransfers();
-
-      const a = document.createElement("a");
-      a.href = f.url + "?download=1";
-      a.download = downloadName;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-    }, delay);
-    delay += 400;
-  });
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    const downloadName = f.path ? f.path.replace(/\//g, "_") : f.name;
+    downloadFileWithProgress(f.url + "?download=1", downloadName);
+  }
 }
 
 function toggleCurrentFolderMenu(e) {
@@ -1182,8 +1752,14 @@ async function uploadFiles(fileList) {
   const totalBatchBytes = files.reduce((acc, f) => acc + f.size, 0);
   let completedBatchBytes = 0;
 
-  for (let i = 0; i < files.length; i++) {
-    const file = files[i];
+  const batch = {
+    cancelled: false,
+    items: []
+  };
+  currentUploadBatch = batch;
+
+  // Register all files in the batch upfront so users see queued items & can cancel any item or the whole batch
+  const queuedEntries = files.map((file, idx) => {
     const relPath = file.webkitRelativePath || file.name;
     const transferId = transferIdCounter++;
     const tItem = {
@@ -1191,8 +1767,8 @@ async function uploadFiles(fileList) {
       name: relPath,
       type: "upload",
       progress: 0,
-      status: "running",
-      metaText: "Checking resume state...",
+      status: idx === 0 ? "running" : "queued",
+      metaText: idx === 0 ? "Checking resume state..." : "Queued (" + formatBytes(file.size) + ")",
       speed: "",
       timestamp: Date.now()
     };
@@ -1204,27 +1780,64 @@ async function uploadFiles(fileList) {
       offset: 0,
       total: file.size,
       xhr: null,
+      activeReqPromise: null,
+      batch: batch,
       paused: false,
       cancelled: false
     };
     activeUploads.set(transferId, ulState);
     transfers.push(tItem);
-    saveTransfers();
-    renderTransfers();
+    batch.items.push(ulState);
+    return { tItem, ulState };
+  });
+
+  saveTransfers();
+  renderTransfers(true);
+
+  for (let i = 0; i < queuedEntries.length; i++) {
+    if (batch.cancelled) break;
+    const { tItem, ulState } = queuedEntries[i];
+    if (ulState.cancelled) {
+      completedBatchBytes += ulState.total;
+      continue;
+    }
+    if (ulState.paused) {
+      completedBatchBytes += ulState.offset;
+      continue;
+    }
+
+    tItem.status = "running";
+    tItem.metaText = "Checking resume state...";
+    renderTransfers(true);
 
     await runChunkedUploadLoop(tItem, ulState, (loadedInFile) => {
+      if (batch.cancelled) return;
       const overall = totalBatchBytes > 0
         ? Math.min(99, Math.round(((completedBatchBytes + loadedInFile) / totalBatchBytes) * 100))
         : 100;
-      updateProgress(overall, "Uploading (" + (i + 1) + "/" + files.length + "): " + relPath + " (" + overall + "%)");
+      updateProgress(overall, "Uploading (" + (i + 1) + "/" + files.length + "): " + ulState.relPath + " (" + overall + "%)");
     });
-    completedBatchBytes += file.size;
+
+    if (batch.cancelled) break;
+    completedBatchBytes += ulState.total;
   }
 
-  const anyFailedOrPaused = transfers.some(t => t.type === "upload" && (t.status === "paused" || t.status === "interrupted" || t.status === "failed"));
-  if (!anyFailedOrPaused) {
-    updateProgress(100, "Upload complete!");
-    setTimeout(hideProgressModal, 450);
+  if (currentUploadBatch === batch) {
+    currentUploadBatch = null;
+  }
+
+  if (!batch.cancelled) {
+    const anyFailedOrPaused = batch.items.some(ul => {
+      if (ul.cancelled) return true;
+      const item = transfers.find(t => t.id === ul.id);
+      return item && (item.status === "paused" || item.status === "interrupted" || item.status === "failed");
+    });
+    if (!anyFailedOrPaused) {
+      updateProgress(100, "Upload complete!");
+      setTimeout(hideProgressModal, 450);
+    } else {
+      hideProgressModal();
+    }
   } else {
     hideProgressModal();
   }
@@ -1246,10 +1859,11 @@ async function queryUploadOffset(baseDir, relPath) {
 }
 
 async function resumeChunkedUpload(tItem, ulState) {
+  if (ulState.cancelled) return;
   ulState.paused = false;
   tItem.status = "running";
   tItem.metaText = "Syncing offset...";
-  renderTransfers();
+  renderTransfers(true);
   await runChunkedUploadLoop(tItem, ulState, null);
   if (tItem.status === "complete") {
     loadDirectory(window.location.pathname, false);
@@ -1259,11 +1873,19 @@ async function resumeChunkedUpload(tItem, ulState) {
 async function runChunkedUploadLoop(tItem, ulState, batchProgressCb) {
   // Check if a partial upload (.goshare.part) already exists on server so interrupted uploads auto-resume!
   const serverOffset = await queryUploadOffset(ulState.baseDir, ulState.relPath);
+  if (ulState.cancelled) return;
+  if (ulState.paused) {
+    tItem.status = "paused";
+    tItem.speed = "";
+    tItem.metaText = "Paused at " + formatBytes(ulState.offset) + " / " + formatBytes(ulState.total);
+    saveTransfers();
+    renderTransfers(true);
+    return;
+  }
+
   if (serverOffset > 0 && serverOffset <= ulState.total) {
     ulState.offset = serverOffset;
-    if (serverOffset > 0) {
-      showToast("Resuming " + ulState.relPath + " from " + formatBytes(serverOffset));
-    }
+    showToast("Resuming " + ulState.relPath + " from " + formatBytes(serverOffset));
   } else {
     ulState.offset = 0;
   }
@@ -1273,14 +1895,23 @@ async function runChunkedUploadLoop(tItem, ulState, batchProgressCb) {
 
   let finalized = false;
   while (!finalized && (ulState.offset <= ulState.total)) {
-    if (ulState.paused || ulState.cancelled) return;
+    if (ulState.cancelled) return;
+    if (ulState.paused) {
+      tItem.status = "paused";
+      tItem.speed = "";
+      tItem.metaText = "Paused at " + formatBytes(ulState.offset) + " / " + formatBytes(ulState.total);
+      saveTransfers();
+      renderTransfers(true);
+      return;
+    }
 
     const nextEnd = ulState.total === 0 ? 0 : Math.min(ulState.total, ulState.offset + UPLOAD_CHUNK_SIZE);
     const slice = ulState.total === 0 ? new Blob([]) : ulState.file.slice(ulState.offset, nextEnd);
     const isFinal = nextEnd >= ulState.total;
 
     try {
-      const res = await sendUploadChunk(ulState, slice, ulState.offset, ulState.total, isFinal, (chunkLoaded) => {
+      const reqPromise = sendUploadChunk(ulState, slice, ulState.offset, ulState.total, isFinal, (chunkLoaded) => {
+        if (ulState.paused || ulState.cancelled) return;
         const totalLoaded = ulState.offset + chunkLoaded;
         const now = Date.now();
         const timeDiff = (now - lastTime) / 1000;
@@ -1295,8 +1926,13 @@ async function runChunkedUploadLoop(tItem, ulState, batchProgressCb) {
         tItem.progress = pct;
         tItem.metaText = formatBytes(totalLoaded) + " / " + formatBytes(ulState.total);
         if (batchProgressCb) batchProgressCb(totalLoaded);
-        renderTransfers();
+        scheduleTransferRender(false);
       });
+      ulState.activeReqPromise = reqPromise;
+      const res = await reqPromise;
+      ulState.activeReqPromise = null;
+
+      if (ulState.cancelled) return;
 
       ulState.offset = typeof res.offset === "number" ? res.offset : nextEnd;
       if (res.completed || ulState.total === 0) {
@@ -1307,17 +1943,28 @@ async function runChunkedUploadLoop(tItem, ulState, batchProgressCb) {
         tItem.speed = "";
         activeUploads.delete(ulState.id);
         saveTransfers();
-        renderTransfers();
+        renderTransfers(true);
         return;
       }
-    } catch (err) {
-      if (ulState.cancelled) return;
-      if (ulState.paused || (err && err.aborted)) {
+
+      if (ulState.paused) {
         tItem.status = "paused";
         tItem.speed = "";
         tItem.metaText = "Paused at " + formatBytes(ulState.offset) + " / " + formatBytes(ulState.total);
         saveTransfers();
-        renderTransfers();
+        renderTransfers(true);
+        return;
+      }
+    } catch (err) {
+      ulState.activeReqPromise = null;
+      if (ulState.cancelled) return;
+      if (ulState.paused || (err && err.aborted)) {
+        ulState.paused = true;
+        tItem.status = "paused";
+        tItem.speed = "";
+        tItem.metaText = "Paused at " + formatBytes(ulState.offset) + " / " + formatBytes(ulState.total);
+        saveTransfers();
+        renderTransfers(true);
         return;
       }
       if (err && typeof err.currentOffset === "number") {
@@ -1328,7 +1975,7 @@ async function runChunkedUploadLoop(tItem, ulState, batchProgressCb) {
       tItem.speed = "";
       tItem.metaText = "Interrupted at " + formatBytes(ulState.offset) + " / " + formatBytes(ulState.total);
       saveTransfers();
-      renderTransfers();
+      renderTransfers(true);
       return;
     }
   }
@@ -2480,6 +3127,9 @@ window.addEventListener("keydown", (e) => {
 
   if (e.key === "Escape") {
     hideMkdirModal();
+    if (selectedItems.size > 0) {
+      clearSelection();
+    }
   }
 });
 
@@ -2497,6 +3147,7 @@ if (mediaModal && mediaModal.getAttribute("data-standalone") === "1") {
   initSidebarResizer();
   loadTransfers();
   updateSortIndicators();
+  syncSelectionUI();
 }
 window.addEventListener("popstate", () => {
   loadDirectory(window.location.pathname, false);
