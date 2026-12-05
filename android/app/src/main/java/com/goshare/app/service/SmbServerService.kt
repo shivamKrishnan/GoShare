@@ -19,6 +19,7 @@ import com.goshare.app.R
 import com.goshare.app.bridge.SmbBridgeWrapper
 import com.goshare.app.data.SmbSettings
 import com.goshare.app.utils.LogBufferHelper
+import com.goshare.app.utils.NetworkDiagnosticsHelper
 import com.goshare.app.utils.NetworkUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +85,10 @@ class SmbServerService : Service() {
                             )
                         }
                         updateNotification(settings.port, newIp, settings.shareName, settings.serverName)
+                        serviceScope.launch {
+                            val probe = NetworkDiagnosticsHelper.nudgeGatewayOnStartup(applicationContext)
+                            addLog(probe.summaryLog)
+                        }
                     } else {
                         addLog("⚠️ Network IP changed: ${oldIp ?: "unknown"} ➔ $newIp. Restarting SMB server...")
                         val result = SmbBridgeWrapper.startServer(
@@ -112,6 +117,10 @@ class SmbServerService : Service() {
                                 )
                             }
                             updateNotification(settings.port, newIp, settings.shareName, settings.serverName)
+                            serviceScope.launch {
+                                val probe = NetworkDiagnosticsHelper.nudgeGatewayOnStartup(applicationContext)
+                                addLog(probe.summaryLog)
+                            }
                         }.onFailure { err ->
                             addLog("❌ Failed to restart SMB server on new IP: ${err.localizedMessage}")
                         }
@@ -303,6 +312,10 @@ class SmbServerService : Service() {
                         )
                     }
                     updateNotification(settings.port, ip, settings.shareName, settings.serverName)
+                    serviceScope.launch {
+                        val probe = NetworkDiagnosticsHelper.nudgeGatewayOnStartup(applicationContext)
+                        addLog(probe.summaryLog)
+                    }
                 }.onFailure { err ->
                     addLog("❌ Failed to start SMB server: ${err.localizedMessage}")
                     shouldBeRunning = false
@@ -436,6 +449,7 @@ class SmbServerService : Service() {
                 val wifiMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     WifiManager.WIFI_MODE_FULL_LOW_LATENCY
                 } else {
+                    @Suppress("DEPRECATION")
                     WifiManager.WIFI_MODE_FULL_HIGH_PERF
                 }
                 wifiLock = wm?.createWifiLock(wifiMode, "GoSMB::WifiLock")?.apply {
@@ -444,9 +458,10 @@ class SmbServerService : Service() {
                 }
             }
 
-            // CRITICAL: Android drops multicast UDP packets by default.
-            // Acquire MulticastLock when discovery is enabled so mDNS/WSD/LLMNR packets are delivered.
-            if (discoveryEnabled) {
+            // CRITICAL: Android drops multicast/broadcast frames by default.
+            // Acquire MulticastLock when discovery is enabled or keepWifiHighPerf is active
+            // so mDNS/WSD/LLMNR/ARP packets are reliably delivered.
+            if (discoveryEnabled || keepWifiHighPerf) {
                 if (multicastLock == null) {
                     multicastLock = wm?.createMulticastLock("SmbDiscoveryMulticastLock")?.apply {
                         setReferenceCounted(false)

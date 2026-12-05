@@ -21,6 +21,7 @@ import com.goshare.app.bridge.FtpBridgeWrapper
 import com.goshare.app.bridge.ServerEventListener
 import com.goshare.app.data.ServerSettings
 import com.goshare.app.utils.LogBufferHelper
+import com.goshare.app.utils.NetworkDiagnosticsHelper
 import com.goshare.app.utils.NetworkUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +42,7 @@ class FtpServerService : Service() {
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
 
     private data class RunningFtpParams(
         val rootDir: String,
@@ -365,7 +367,12 @@ class FtpServerService : Service() {
                 listener = listener
             )
 
-            result.onFailure { error ->
+            result.onSuccess {
+                serviceScope.launch {
+                    val probe = NetworkDiagnosticsHelper.nudgeGatewayOnStartup(applicationContext)
+                    addLog(probe.summaryLog)
+                }
+            }.onFailure { error ->
                 addLog("❌ Failed to start FTP server: ${error.localizedMessage}")
                 updateServerState { it.copy(isRunning = false, connectedClientsList = emptyList()) }
                 if (!isSeamlessRestarting) {
@@ -390,6 +397,7 @@ class FtpServerService : Service() {
                 connectedClientsList = emptyList()
             )
         }
+        releaseLocks()
     }
 
     private fun addLog(message: String) {
@@ -485,8 +493,8 @@ class FtpServerService : Service() {
     }
 
     /**
-     * Acquires indefinite WakeLock and HighPerf WifiLock to prevent background sleep/socket kill
-     * when the phone screen is turned off or put down.
+     * Acquires indefinite WakeLock, HighPerf WifiLock, and MulticastLock to prevent
+     * background sleep, socket kill, and Wi-Fi ARP/multicast packet drops when the screen turns off.
      */
     private fun acquireLocks(keepCpuAwake: Boolean, keepWifiHighPerf: Boolean) {
         try {
@@ -505,8 +513,8 @@ class FtpServerService : Service() {
             }
 
             if (keepWifiHighPerf) {
+                val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
                 if (wifiLock?.isHeld != true) {
-                    val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
                     val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         WifiManager.WIFI_MODE_FULL_LOW_LATENCY
                     } else {
@@ -519,6 +527,12 @@ class FtpServerService : Service() {
                     }
                     Log.i(TAG, "Acquired Wi-Fi Low-Latency / High-Performance Lock")
                 }
+                if (multicastLock?.isHeld != true) {
+                    multicastLock = wifiManager.createMulticastLock("GoShare::FtpMulticastLock").apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+                }
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to acquire locks: ${e.message}")
@@ -528,8 +542,15 @@ class FtpServerService : Service() {
     private fun releaseLocks() {
         try {
             wakeLock?.let { if (it.isHeld) it.release() }
+            wakeLock = null
+
             wifiLock?.let { if (it.isHeld) it.release() }
-            Log.i(TAG, "Released WakeLock and WifiLock")
+            wifiLock = null
+
+            multicastLock?.let { if (it.isHeld) it.release() }
+            multicastLock = null
+
+            Log.i(TAG, "Released WakeLock, WifiLock, and MulticastLock")
         } catch (_: Exception) {
         }
     }

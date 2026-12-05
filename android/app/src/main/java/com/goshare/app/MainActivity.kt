@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.FolderShared
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Terminal
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.goshare.app.ui.components.HotspotAssistantDialog
 import com.goshare.app.ui.components.IncomingShareDialog
+import com.goshare.app.ui.components.NetworkDiagnosticsDialog
 import com.goshare.app.ui.components.QrCodeDialog
 import com.goshare.app.ui.screens.ClientScreen
 import com.goshare.app.ui.screens.ServerScreen
@@ -60,6 +62,7 @@ import com.goshare.app.ui.viewmodels.SmbServerViewModel
 import com.goshare.app.ui.viewmodels.WebdavServerViewModel
 import com.goshare.app.utils.IncomingSharePayload
 import com.goshare.app.utils.LocalHotspotManager
+import com.goshare.app.utils.NetworkDiagnosticsHelper
 import com.goshare.app.utils.NetworkUtils
 import com.goshare.app.utils.ShareIntentHelper
 import com.goshare.app.utils.StoragePermissionHelper
@@ -116,6 +119,7 @@ class MainActivity : ComponentActivity() {
                     webdavServerState.isRunning
                 ).count { it }
                 var showTopHotspotDialog by remember { mutableStateOf(false) }
+                var showNetDiagnosticsDialog by remember { mutableStateOf(false) }
                 val hotspotState by LocalHotspotManager.hotspotState.collectAsState()
                 val liveDeviceIp by NetworkUtils.deviceIpFlow.collectAsState()
                 val shareActiveUrl by shareViewModel.activeHostedUrl.collectAsState()
@@ -149,6 +153,7 @@ class MainActivity : ComponentActivity() {
                                 val scheme = if (webdavServerState.enableHttps) "https" else "http"
                                 "$scheme://$ip:${webdavServerState.port}"
                             }
+
                             ftpServerState.isRunning -> "ftp://$ip:${ftpServerState.port}"
                             sftpServerState.isRunning -> "sftp://$ip:${sftpServerState.port}"
                             smbServerState.isRunning -> "smb://$ip:${smbServerState.port}/share"
@@ -253,21 +258,22 @@ class MainActivity : ComponentActivity() {
                             title = {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = ">_ ",
+                                        text = ">_",
                                         color = TerminalGreen,
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 18.sp
+                                        fontSize = 17.sp
                                     )
                                     Text(
                                         text = "GoShare",
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 16.sp,
-                                        color = TerminalText
+                                        fontSize = 15.sp,
+                                        color = TerminalText,
+                                        maxLines = 1
                                     )
                                     Surface(
                                         shape = RoundedCornerShape(4.dp),
@@ -283,12 +289,47 @@ class MainActivity : ComponentActivity() {
                                             fontSize = 10.sp,
                                             color = if (activeServerCount > 0) TerminalGreen else TerminalTextDim,
                                             fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
                                 }
                             },
                             actions = {
+                                Surface(
+                                    onClick = { showNetDiagnosticsDialog = true },
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = TerminalSurfaceVariant,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (effectiveTopIp != null) TerminalAmber.copy(alpha = 0.7f) else TerminalRed.copy(
+                                            alpha = 0.7f
+                                        )
+                                    ),
+                                    modifier = Modifier.padding(end = 6.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.NetworkCheck,
+                                            contentDescription = "LAN Ping Check",
+                                            tint = if (effectiveTopIp != null) TerminalAmber else TerminalRed,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "PING",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (effectiveTopIp != null) TerminalAmber else TerminalRed,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+
                                 Surface(
                                     onClick = { showTopHotspotDialog = true },
                                     shape = RoundedCornerShape(6.dp),
@@ -297,25 +338,26 @@ class MainActivity : ComponentActivity() {
                                         1.dp,
                                         if (hotspotState.isStarted) TerminalGreen else TerminalCyan.copy(alpha = 0.65f)
                                     ),
-                                    modifier = Modifier.padding(end = 10.dp)
+                                    modifier = Modifier.padding(end = 8.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.WifiTethering,
                                             contentDescription = "Hotspot",
                                             tint = if (hotspotState.isStarted) TerminalGreen else TerminalCyan,
-                                            modifier = Modifier.size(15.dp)
+                                            modifier = Modifier.size(14.dp)
                                         )
                                         Text(
                                             text = if (hotspotState.isStarted) "AP ON" else "HOTSPOT",
                                             fontFamily = FontFamily.Monospace,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (hotspotState.isStarted) TerminalGreen else TerminalCyan
+                                            color = if (hotspotState.isStarted) TerminalGreen else TerminalCyan,
+                                            maxLines = 1
                                         )
                                     }
                                 }
@@ -657,6 +699,53 @@ class MainActivity : ComponentActivity() {
                         currentIp = effectiveTopIp,
                         hostedUrl = activeShareOrServerUrl,
                         onDismiss = { showTopHotspotDialog = false }
+                    )
+                }
+
+                if (showNetDiagnosticsDialog) {
+                    val servers = listOf(
+                        NetworkDiagnosticsHelper.ServerPortStatus(
+                            name = if (ftpServerState.enableFTPS) "FTPS" else "FTP",
+                            port = ftpServerState.port,
+                            isRunning = ftpServerState.isRunning,
+                            reachable = false,
+                            activeClients = ftpServerState.connectedClients,
+                            url = "ftp://${effectiveTopIp ?: "0.0.0.0"}:${ftpServerState.port}"
+                        ),
+                        NetworkDiagnosticsHelper.ServerPortStatus(
+                            name = "SFTP",
+                            port = sftpServerState.port,
+                            isRunning = sftpServerState.isRunning,
+                            reachable = false,
+                            activeClients = sftpServerState.activeClientsCount,
+                            url = "sftp://${effectiveTopIp ?: "0.0.0.0"}:${sftpServerState.port}"
+                        ),
+                        NetworkDiagnosticsHelper.ServerPortStatus(
+                            name = "SMB",
+                            port = smbServerState.port,
+                            isRunning = smbServerState.isRunning,
+                            reachable = false,
+                            activeClients = 0,
+                            url = "smb://${effectiveTopIp ?: "0.0.0.0"}:${smbServerState.port}/${smbServerState.shareName}"
+                        ),
+                        NetworkDiagnosticsHelper.ServerPortStatus(
+                            name = if (webdavServerState.enableHttps) "WebDAV-HTTPS" else "WebDAV",
+                            port = webdavServerState.port,
+                            isRunning = webdavServerState.isRunning,
+                            reachable = false,
+                            activeClients = webdavServerState.activeClientsCount,
+                            url = "${if (webdavServerState.enableHttps) "https" else "http"}://${effectiveTopIp ?: "0.0.0.0"}:${webdavServerState.port}"
+                        )
+                    )
+                    val inboundConfirmed = ftpServerState.connectedClients > 0 ||
+                            sftpServerState.activeClientsCount > 0 ||
+                            webdavServerState.activeClientsCount > 0
+
+                    NetworkDiagnosticsDialog(
+                        serversToCheck = servers,
+                        anyInboundClientConfirmed = inboundConfirmed,
+                        onOpenHotspotDialog = { showTopHotspotDialog = true },
+                        onDismiss = { showNetDiagnosticsDialog = false }
                     )
                 }
             }

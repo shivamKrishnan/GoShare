@@ -9,6 +9,8 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.*
@@ -22,6 +24,21 @@ import java.util.concurrent.CopyOnWriteArraySet
 object NetworkUtils {
 
     private const val TAG = "NetworkUtils"
+
+    data class LanInterfaceDetails(
+        val lanIp: String?,
+        val interfaceName: String?,
+        val prefixLength: Int,
+        val gatewayIp: String?,
+        val isHotspotAp: Boolean,
+        val hasWifiTransport: Boolean,
+        val hasEthernetTransport: Boolean,
+        val hasCellularOnly: Boolean,
+        val hasVpn: Boolean,
+        val wifiFrequencyMhz: Int?,
+        val wifiLinkSpeedMbps: Int?,
+        val wifiSsid: String?
+    )
 
     fun interface OnIpChangeListener {
         fun onIpChanged(newIp: String?, oldIp: String?)
@@ -159,6 +176,11 @@ object NetworkUtils {
                 lower.contains("rmnet") || lower.contains("ccmni")
     }
 
+    private fun isHotspotInterfaceName(ifaceName: String?): Boolean {
+        val lower = ifaceName?.lowercase()?.trim().orEmpty()
+        return lower.startsWith("ap") || lower.startsWith("swlan") || lower.startsWith("softap")
+    }
+
     private fun isAllowedLanIpv4(addr: Inet4Address): Boolean {
         if (addr.isLoopbackAddress || addr.isLinkLocalAddress || addr.isMulticastAddress || addr.isAnyLocalAddress) {
             return false
@@ -171,6 +193,240 @@ object NetworkUtils {
         // Skip CGNAT 100.64.0.0/10
         if (b0 == 100 && b1 in 64..127) return false
         return true
+    }
+
+    fun isVpnActive(context: Context): Boolean {
+        try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            if (cm != null) {
+                @Suppress("DEPRECATION")
+                for (network in cm.allNetworks) {
+                    val caps = cm.getNetworkCapabilities(network) ?: continue
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                        return true
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces()
+            while (interfaces != null && interfaces.hasMoreElements()) {
+                val iface = interfaces.nextElement()
+                if (iface.isLoopback || !iface.isUp) continue
+                val name = iface.name.lowercase()
+                if (name.startsWith("tun") || name.startsWith("tap") ||
+                    name.startsWith("wg") || name.startsWith("tailscale") || name.startsWith("ppp")
+                ) {
+                    if (iface.inetAddresses.hasMoreElements()) {
+                        return true
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        return false
+    }
+
+    fun getDefaultGatewayIpv4(context: Context): String? {
+        try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            if (cm != null) {
+                @Suppress("DEPRECATION")
+                val networks = cm.allNetworks
+                val orderedNetworks = buildList {
+                    cm.activeNetwork?.let { add(it) }
+                    for (n in networks) {
+                        if (n != cm.activeNetwork) add(n)
+                    }
+                }
+                for (network in orderedNetworks) {
+                    val caps = cm.getNetworkCapabilities(network) ?: continue
+                    val isLocalMedium = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                    if (!isLocalMedium ||
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                    ) {
+                        continue
+                    }
+                    val lp = cm.getLinkProperties(network) ?: continue
+                    val defaultRouteGw = lp.routes.firstOrNull { route ->
+                        val gw = route.gateway
+                        (route.isDefaultRoute || route.destination.prefixLength == 0) &&
+                                gw is Inet4Address &&
+                                !gw.isLoopbackAddress &&
+                                !gw.isAnyLocalAddress
+                    }?.gateway as? Inet4Address
+                    if (defaultRouteGw?.hostAddress != null) {
+                        return defaultRouteGw.hostAddress
+                    }
+
+                    // Fallback to any non-zero IPv4 gateway route on the same local LinkProperties
+                    val anyGw = lp.routes.firstOrNull { route ->
+                        val gw = route.gateway
+                        gw is Inet4Address && !gw.isLoopbackAddress && !gw.isAnyLocalAddress
+                    }?.gateway as? Inet4Address
+                    if (anyGw?.hostAddress != null) {
+                        return anyGw.hostAddress
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        // Legacy WifiManager DHCP info fallback
+        try {
+            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+
+            @Suppress("DEPRECATION")
+            val gwInt = wm?.dhcpInfo?.gateway ?: 0
+            if (gwInt != 0) {
+                val gwIp = String.format(
+                    java.util.Locale.US,
+                    "%d.%d.%d.%d",
+                    gwInt and 0xFF,
+                    (gwInt shr 8) and 0xFF,
+                    (gwInt shr 16) and 0xFF,
+                    (gwInt shr 24) and 0xFF
+                )
+                if (gwIp != "0.0.0.0" && !gwIp.startsWith("127.")) {
+                    return gwIp
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        return null
+    }
+
+    fun getActiveLanDetails(context: Context): LanInterfaceDetails {
+        var lanIp: String? = null
+        var interfaceName: String? = null
+        var prefixLength = 24
+        var hasWifiTransport = false
+        var hasEthernetTransport = false
+        var hasCellularOnly = false
+        var wifiInfo: WifiInfo? = null
+
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm != null) {
+            val activeNetwork = cm.activeNetwork
+            val activeCaps = if (activeNetwork != null) cm.getNetworkCapabilities(activeNetwork) else null
+            if (activeCaps != null &&
+                activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            ) {
+                hasCellularOnly = true
+            }
+
+            @Suppress("DEPRECATION")
+            val networks = cm.allNetworks
+            val orderedNetworks = buildList {
+                activeNetwork?.let { add(it) }
+                for (n in networks) {
+                    if (n != activeNetwork) add(n)
+                }
+            }
+
+            for (network in orderedNetworks) {
+                val caps = cm.getNetworkCapabilities(network) ?: continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                ) {
+                    continue
+                }
+                val isWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                val isEth = caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                if (!isWifi && !isEth) continue
+
+                if (isWifi) {
+                    hasWifiTransport = true
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && wifiInfo == null) {
+                        wifiInfo = caps.transportInfo as? WifiInfo
+                    }
+                }
+                if (isEth) {
+                    hasEthernetTransport = true
+                }
+
+                val lp = cm.getLinkProperties(network) ?: continue
+                val iface = lp.interfaceName?.lowercase().orEmpty()
+                if (iface.isNotEmpty() && isExcludedInterfaceName(iface)) continue
+
+                for (linkAddr in lp.linkAddresses) {
+                    val addr = linkAddr.address as? Inet4Address ?: continue
+                    if (!isAllowedLanIpv4(addr)) continue
+                    val host = addr.hostAddress ?: continue
+                    if (lanIp == null) {
+                        lanIp = host
+                        interfaceName = iface.ifBlank { null }
+                        prefixLength = if (linkAddr.prefixLength in 1..32) linkAddr.prefixLength else 24
+                    }
+                }
+            }
+        }
+
+        // Supplement with NetworkInterface scan (captures Hotspot AP / USB tethering)
+        if (lanIp == null || interfaceName == null) {
+            val best = getBestNetworkInterfaceCandidate()
+            if (best != null) {
+                if (lanIp == null) lanIp = best.ip
+                if (interfaceName == null) interfaceName = best.ifaceName
+                prefixLength = best.prefixLength
+            }
+        }
+
+        val isHotspot = LocalHotspotManager.hotspotState.value.isStarted ||
+                isHotspotInterfaceName(interfaceName) ||
+                (!hasWifiTransport && !hasEthernetTransport && lanIp?.startsWith("192.168.43.") == true)
+
+        if (isHotspot) {
+            hasCellularOnly = false
+        }
+
+        if (wifiInfo == null && hasWifiTransport) {
+            try {
+                val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                @Suppress("DEPRECATION")
+                wifiInfo = wm?.connectionInfo
+            } catch (_: Exception) {
+            }
+        }
+
+        val freqMhz = wifiInfo?.frequency?.takeIf { it > 0 }
+        val linkSpeed = wifiInfo?.linkSpeed?.takeIf { it > 0 }
+        val rawSsid = try {
+            wifiInfo?.ssid?.removeSurrounding("\"")
+        } catch (_: Exception) {
+            null
+        }
+        val cleanSsid = rawSsid?.takeIf {
+            it.isNotBlank() &&
+                    !it.equals("<unknown ssid>", ignoreCase = true) &&
+                    !it.equals("0x", ignoreCase = true)
+        }
+
+        val gatewayIp = if (isHotspot) null else getDefaultGatewayIpv4(context)
+        val hasVpn = isVpnActive(context)
+
+        return LanInterfaceDetails(
+            lanIp = lanIp,
+            interfaceName = interfaceName,
+            prefixLength = prefixLength,
+            gatewayIp = gatewayIp,
+            isHotspotAp = isHotspot,
+            hasWifiTransport = hasWifiTransport,
+            hasEthernetTransport = hasEthernetTransport,
+            hasCellularOnly = hasCellularOnly,
+            hasVpn = hasVpn,
+            wifiFrequencyMhz = freqMhz,
+            wifiLinkSpeedMbps = linkSpeed,
+            wifiSsid = cleanSsid
+        )
     }
 
     /**
@@ -289,10 +545,15 @@ object NetworkUtils {
         return getBestNetworkInterfaceIpv4()
     }
 
-    private fun getBestNetworkInterfaceIpv4(): String? {
-        data class Candidate(val ifaceName: String, val ip: String, val priority: Int)
+    private data class InterfaceCandidate(
+        val ifaceName: String,
+        val ip: String,
+        val priority: Int,
+        val prefixLength: Int
+    )
 
-        val candidates = mutableListOf<Candidate>()
+    private fun getBestNetworkInterfaceCandidate(): InterfaceCandidate? {
+        val candidates = mutableListOf<InterfaceCandidate>()
         try {
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
             while (interfaces.hasMoreElements()) {
@@ -300,9 +561,8 @@ object NetworkUtils {
                 if (iface.isLoopback || !iface.isUp) continue
 
                 val ifaceName = iface.name.lowercase()
-                val addresses = iface.inetAddresses
-                while (addresses.hasMoreElements()) {
-                    val addr = addresses.nextElement()
+                for (ifAddr in iface.interfaceAddresses) {
+                    val addr = ifAddr.address
                     if (!addr.isLoopbackAddress && addr is Inet4Address) {
                         val hostAddress = addr.hostAddress
                         if (hostAddress != null && !hostAddress.startsWith("127.")) {
@@ -315,7 +575,9 @@ object NetworkUtils {
                                 ifaceName.startsWith("rmnet") || ifaceName.startsWith("ccmni") -> 10
                                 else -> 6
                             }
-                            candidates.add(Candidate(ifaceName, hostAddress, priority))
+                            val prefix =
+                                if (ifAddr.networkPrefixLength in 1..32) ifAddr.networkPrefixLength.toInt() else 24
+                            candidates.add(InterfaceCandidate(ifaceName, hostAddress, priority, prefix))
                         }
                     }
                 }
@@ -328,11 +590,15 @@ object NetworkUtils {
 
         // Sort by priority (lowest number first), then prefer standard private LAN subnets (192.168.x.x, 10.x.x.x, 172.x)
         return candidates.minWithOrNull(
-            compareBy<Candidate> { it.priority }
+            compareBy<InterfaceCandidate> { it.priority }
                 .thenByDescending { it.ip.startsWith("192.168.") }
                 .thenByDescending { it.ip.startsWith("10.") }
                 .thenByDescending { it.ip.startsWith("172.") }
-        )?.ip
+        )
+    }
+
+    private fun getBestNetworkInterfaceIpv4(): String? {
+        return getBestNetworkInterfaceCandidate()?.ip
     }
 
     fun getFormattedFtpUrl(ip: String?, port: Int): String {

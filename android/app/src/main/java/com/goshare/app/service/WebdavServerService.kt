@@ -19,6 +19,7 @@ import com.goshare.app.R
 import com.goshare.app.bridge.WebdavBridgeWrapper
 import com.goshare.app.data.WebdavSettings
 import com.goshare.app.utils.LogBufferHelper
+import com.goshare.app.utils.NetworkDiagnosticsHelper
 import com.goshare.app.utils.NetworkUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +34,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Foreground Service hosting the embedded WebDAV HTTP/HTTPS server daemon.
- * Holds optional WakeLock and WifiLock to prevent Android OS from sleeping the server.
+ * Holds optional WakeLock, WifiLock, and MulticastLock to prevent Android OS from sleeping the server.
  */
 class WebdavServerService : Service() {
 
@@ -42,6 +43,7 @@ class WebdavServerService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
     private var runningSettings: WebdavSettings? = null
 
     private val ipChangeListener = NetworkUtils.OnIpChangeListener { newIp, oldIp ->
@@ -76,6 +78,10 @@ class WebdavServerService : Service() {
                         )
                     }
                     updateNotification(settings.port, newIp, settings.username, settings.enableHttps)
+                    serviceScope.launch {
+                        val probe = NetworkDiagnosticsHelper.nudgeGatewayOnStartup(applicationContext)
+                        addLog(probe.summaryLog)
+                    }
                 }.onFailure { err ->
                     addLog("❌ Failed to restart WebDAV server on new IP: ${err.localizedMessage}")
                 }
@@ -237,6 +243,10 @@ class WebdavServerService : Service() {
                     )
                 }
                 updateNotification(port, ip, user, enableHttps)
+                serviceScope.launch {
+                    val probe = NetworkDiagnosticsHelper.nudgeGatewayOnStartup(applicationContext)
+                    addLog(probe.summaryLog)
+                }
             }.onFailure { err ->
                 addLog("❌ Failed to start WebDAV server: ${err.localizedMessage}")
                 WebdavBridgeWrapper.setEventListener(null)
@@ -359,42 +369,56 @@ class WebdavServerService : Service() {
     }
 
     private fun acquireLocks(keepCpuAwake: Boolean, keepWifiHighPerf: Boolean) {
-        if (keepCpuAwake && wakeLock == null) {
-            val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
-            wakeLock = powerManager.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK,
-                "GoShare:WebdavServerCpuLock"
-            ).apply {
-                setReferenceCounted(false)
-                acquire(12 * 60 * 60 * 1000L)
+        try {
+            if (keepCpuAwake && wakeLock?.isHeld != true) {
+                val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = powerManager.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "GoShare:WebdavServerCpuLock"
+                ).apply {
+                    setReferenceCounted(false)
+                    acquire(12 * 60 * 60 * 1000L)
+                }
             }
-        }
 
-        if (keepWifiHighPerf && wifiLock == null) {
-            val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-            } else {
-                @Suppress("DEPRECATION")
-                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            if (keepWifiHighPerf) {
+                val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                if (wifiLock?.isHeld != true) {
+                    val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    }
+                    wifiLock = wifiManager.createWifiLock(lockMode, "GoShare:WebdavServerWifiLock").apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+                }
+                if (multicastLock?.isHeld != true) {
+                    multicastLock = wifiManager.createMulticastLock("GoShare:WebdavMulticastLock").apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+                }
             }
-            wifiLock = wifiManager.createWifiLock(lockMode, "GoShare:WebdavServerWifiLock").apply {
-                setReferenceCounted(false)
-                acquire()
-            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to acquire locks: ${e.message}")
         }
     }
 
     private fun releaseLocks() {
-        wakeLock?.let {
-            if (it.isHeld) it.release()
-        }
-        wakeLock = null
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+            wakeLock = null
 
-        wifiLock?.let {
-            if (it.isHeld) it.release()
+            wifiLock?.let { if (it.isHeld) it.release() }
+            wifiLock = null
+
+            multicastLock?.let { if (it.isHeld) it.release() }
+            multicastLock = null
+        } catch (_: Exception) {
         }
-        wifiLock = null
     }
 
     private val webdavEventListener = object : sharebridge.WebdavEventListener {

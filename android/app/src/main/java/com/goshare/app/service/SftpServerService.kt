@@ -19,6 +19,7 @@ import com.goshare.app.R
 import com.goshare.app.bridge.SftpBridgeWrapper
 import com.goshare.app.data.SftpSettings
 import com.goshare.app.utils.LogBufferHelper
+import com.goshare.app.utils.NetworkDiagnosticsHelper
 import com.goshare.app.utils.NetworkUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +44,7 @@ class SftpServerService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
     private var runningSettings: SftpSettings? = null
 
     private val ipChangeListener = NetworkUtils.OnIpChangeListener { newIp, oldIp ->
@@ -76,6 +78,10 @@ class SftpServerService : Service() {
                         )
                     }
                     updateNotification(settings.port, newIp, settings.username)
+                    serviceScope.launch {
+                        val probe = NetworkDiagnosticsHelper.nudgeGatewayOnStartup(applicationContext)
+                        addLog(probe.summaryLog)
+                    }
                 }.onFailure { err ->
                     addLog("❌ Failed to restart SFTP server on new IP: ${err.localizedMessage}")
                 }
@@ -228,6 +234,10 @@ class SftpServerService : Service() {
                     )
                 }
                 updateNotification(port, ip, user)
+                serviceScope.launch {
+                    val probe = NetworkDiagnosticsHelper.nudgeGatewayOnStartup(applicationContext)
+                    addLog(probe.summaryLog)
+                }
             }.onFailure { err ->
                 addLog("❌ Failed to start SFTP server: ${err.localizedMessage}")
                 SftpBridgeWrapper.setEventListener(null)
@@ -344,33 +354,50 @@ class SftpServerService : Service() {
     }
 
     private fun acquireLocks(keepCpuAwake: Boolean, keepWifiHighPerf: Boolean) {
-        if (keepCpuAwake && wakeLock == null) {
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GoSFTP:ServerWakeLock").apply {
-                acquire(12 * 60 * 60 * 1000L)
+        try {
+            if (keepCpuAwake && wakeLock?.isHeld != true) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GoSFTP:ServerWakeLock").apply {
+                    setReferenceCounted(false)
+                    acquire(12 * 60 * 60 * 1000L)
+                }
             }
-        }
-        if (keepWifiHighPerf && wifiLock == null) {
-            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            wifiLock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "GoSFTP:WifiLock")
-            } else {
-                @Suppress("DEPRECATION")
-                wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "GoSFTP:WifiLock")
-            }.apply {
-                acquire()
+            if (keepWifiHighPerf) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                if (wifiLock?.isHeld != true) {
+                    wifiLock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "GoSFTP:WifiLock")
+                    } else {
+                        @Suppress("DEPRECATION")
+                        wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "GoSFTP:WifiLock")
+                    }.apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+                }
+                if (multicastLock?.isHeld != true) {
+                    multicastLock = wm.createMulticastLock("GoSFTP:MulticastLock").apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+                }
             }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to acquire locks: ${e.message}")
         }
     }
 
     private fun releaseLocks() {
-        wakeLock?.let {
-            if (it.isHeld) it.release()
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
             wakeLock = null
-        }
-        wifiLock?.let {
-            if (it.isHeld) it.release()
+
+            wifiLock?.let { if (it.isHeld) it.release() }
             wifiLock = null
+
+            multicastLock?.let { if (it.isHeld) it.release() }
+            multicastLock = null
+        } catch (_: Exception) {
         }
     }
 
